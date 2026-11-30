@@ -156,7 +156,7 @@ async function arsenalKeeper(roster,rows){
 let arsenalBusy=false, arsenalFingerprint='';
 async function syncArsenal(){
  if(arsenalBusy)return;
- if(!user){document.getElementById('arsenalPlayer')?.remove();arsenalFingerprint='';return;}
+ if(!user){document.getElementById('arsenalPlayer')?.remove();window.gearBonuses=null;arsenalFingerprint='';return;}
  arsenalBusy=true;const uid=user.id;
  try{
  const {data:character,error}=await api.from('crawlers').select('id,official_crawlers(*)').eq('owner_id',uid).maybeSingle();
@@ -167,11 +167,12 @@ async function syncArsenal(){
  const fingerprint=JSON.stringify([uid,official,owned]);
  if(fingerprint===arsenalFingerprint&&el('arsenalPlayer'))return;
  arsenalFingerprint=fingerprint;
- let panel=el('arsenalPlayer');if(!panel){panel=document.createElement('section');panel.id='arsenalPlayer';el('nav').after(panel);}
+ let panel=el('arsenalPlayer');if(!panel){panel=document.createElement('section');panel.id='arsenalPlayer';el('view').after(panel);}
  const bonuses=Object.fromEntries(arsenalAttrs.map(a=>[a,owned.filter(x=>x.equipped).reduce((n,x)=>n+Number(x.arsenal_items?.[a.toLowerCase()]||0),0)]));
- panel.innerHTML='<h2>Dimensional Arsenal</h2><p class="note">Official base + equipped modifiers. '+(official?.approved?'Approved base':'Base pending approval')+'</p><div class="grid">'+arsenalAttrs.map(a=>{const base=official?.stats?.[a];return '<div class="stat">'+a+'<br><strong>'+((base==null)?'??':Number(base)+bonuses[a])+'</strong><p>Base '+safe(base??'??')+' / Gear '+(bonuses[a]>=0?'+':'')+bonuses[a]+'</p></div>';}).join('')+'</div><h3>Awarded equipment</h3><p role="status"></p>';
+ window.gearBonuses=bonuses; if(!document.activeElement?.closest('#view'))render();
+ panel.innerHTML='<h2>Dimensional Arsenal</h2><p class="note">Equipped loadout</p><div class="grid">'+arsenalSlots.map(slot=>{const item=owned.find(x=>x.equipped&&x.slot===slot)?.arsenal_items;return '<div class="stat"><small>'+safe(slot)+'</small><p class="rarity-'+safe(item?.rarity||'Common')+'">'+safe(item?.name||'Empty')+'</p></div>';}).join('')+'</div><h3>Equipment storage</h3><p role="status"></p>';
  const status=panel.querySelector('[role=status]');
- for(const row of owned){const item=row.arsenal_items;if(!item)continue;const card=document.createElement('div');card.className='item';card.innerHTML='<strong>'+safe(item.name)+'</strong><p>'+safe(item.rarity)+' · '+safe(row.slot)+'</p><p>'+safe(item.description)+'</p><p>'+arsenalAttrs.filter(a=>Number(item[a.toLowerCase()])!==0).map(a=>safe(a)+' '+(Number(item[a.toLowerCase()])>0?'+':'')+safe(item[a.toLowerCase()])).join(' / ')+'</p>';const b=document.createElement('button');b.textContent=row.equipped?'Unequip':'Equip';card.append(b);panel.append(card);b.onclick=async()=>{b.disabled=true;const {error}=await api.from('arsenal_owned').update({equipped:!row.equipped}).eq('id',row.id);if(error){status.textContent=error.code==='23505'?'Unequip the existing item in this slot first.':error.message;b.disabled=false;}else{arsenalFingerprint='';await syncArsenal();}};}
+ for(const row of [...owned].sort((a,b)=>Number(b.equipped)-Number(a.equipped))){const item=row.arsenal_items;if(!item)continue;const card=document.createElement('div');card.className='item';card.innerHTML='<strong class="rarity-'+safe(item.rarity)+'">'+safe(item.name)+'</strong> <small>'+(row.equipped?'EQUIPPED':'STORED')+'</small><p>'+safe(item.rarity)+' · '+safe(row.slot)+'</p><p>'+safe(item.description)+'</p><p>'+arsenalAttrs.filter(a=>Number(item[a.toLowerCase()])!==0).map(a=>safe(a)+' '+(Number(item[a.toLowerCase()])>0?'+':'')+safe(item[a.toLowerCase()])).join(' / ')+'</p>';const b=document.createElement('button');b.textContent=row.equipped?'Unequip':'Equip';card.append(b);panel.append(card);b.onclick=async()=>{b.disabled=true;const {error}=await api.from('arsenal_owned').update({equipped:!row.equipped}).eq('id',row.id);if(error){status.textContent=error.code==='23505'?'Unequip the existing item in this slot first.':error.message;b.disabled=false;}else{arsenalFingerprint='';await syncArsenal();}};}
  if(!owned.length)panel.append('No equipment awarded yet.');
  }finally{arsenalBusy=false;}
 }
