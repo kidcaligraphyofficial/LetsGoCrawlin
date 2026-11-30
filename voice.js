@@ -5,11 +5,26 @@ let prefs={...defaults};try{prefs={...defaults,...JSON.parse(localStorage.getIte
 prefs.volume=Math.max(0,Math.min(1,Number(prefs.volume)||0));
 let unlocked=false,active=null,sequence=0;
 const clips={};
+fetch('./voice-library.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error('library unavailable');return r.json()}).then(data=>{for(const [key,values] of Object.entries(data))if(Array.isArray(values))clips[key]=values.filter(v=>typeof v==='string'&&/^audio\/[a-z0-9_-]+\.mp3$/i.test(v));}).catch(()=>{});
+const catalog=[
+['achievement','New achievement','NEEEW ACHIEVEMENT!'],
+['loot-bronze','Bronze loot box',"Congratulations! Here's something barely worth having."],
+['quest-new','New quest','Congratulations! You have more responsibilities!'],
+['quest-complete','Quest complete','You actually did it. How deeply unsettling.'],
+['quest-failed','Quest failed',"I'd call you a disappointment, but that implies I had expectations."],
+['broadcast-emergency','Emergency','Attention! You should probably duck.'],
+['crawler-death','Crawler death','And another one bites the dust.'],
+['laugh','Sarcastic laughter','Ha. Ha. Ha. Oh, you were serious?'],
+['descent','Floor descent','Going down! Your life expectancy, that is.'],
+['critical-success','Critical success','Even a broken clock is right twice a day!'],
+['critical-failure','Critical failure','That was certainly a decision. Not a good decision.'],
+['taunt','System taunt','Have you considered not doing that?'],
+['test','Welcome crawler','System audio online. Good luck, crawler. You will need it.']];
 function save(){try{localStorage.setItem('lgc-voice',JSON.stringify(prefs))}catch{}}
 function stop(){sequence++;if(active){active.pause();active=null;}if('speechSynthesis' in window)window.speechSynthesis.cancel();}
 function speak(line){if(!prefs.tts||!('speechSynthesis' in window)||!line)return;const u=new SpeechSynthesisUtterance(String(line).slice(0,10000));u.volume=prefs.volume;u.rate=.95;window.speechSynthesis.speak(u);}
 function play(event,line){if(!prefs.enabled||!unlocked||prefs.volume===0)return;stop();const token=sequence;const choices=clips[event]||[];if(!choices.length){speak(line);return;}const a=new Audio(choices[Math.floor(Math.random()*choices.length)]);active=a;a.volume=prefs.volume;const fallback=()=>{if(token===sequence){active=null;speak(line);}};a.addEventListener('error',fallback,{once:true});a.play().catch(()=>{if(active===a)fallback();});}
-window.systemVoice={play,stop};
+window.systemVoice={play,stop,catalog,hasClip:key=>Boolean(clips[key]?.length),preview:(key,line)=>{unlocked=true;play(key,line);}};
 const panel=document.createElement('section');panel.id='voiceSettings';panel.innerHTML='<h2 style="color:#43e7c4">System audio · PROJECT LOUDMOUTH</h2><p>Audio is optional. Enable it on each device after opening the app.</p><label><input id="voiceEnabled" type="checkbox"> Enable System audio</label><label>Volume <span id="voicePercent"></span><input id="voiceVolume" type="range" min="0" max="100" step="5"></label><label><input id="voiceTts" type="checkbox"> Use device text-to-speech when no recording is available</label><button id="voiceActivate" type="button">Activate / test audio</button> <button id="voiceStop" type="button">Stop audio</button><p id="voiceStatus" role="status"></p>';
 document.getElementById('view').after(panel);
 const $=id=>document.getElementById(id),enabled=$('voiceEnabled'),volume=$('voiceVolume'),tts=$('voiceTts'),status=$('voiceStatus');
