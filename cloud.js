@@ -28,7 +28,7 @@ async function overseerView(){
  if(error){roster.textContent=error.message;return;}
  const tabs=document.createElement('div');tabs.className='keeper-tabs';tabs.setAttribute('aria-label','Keeper sections');roster.append(tabs);
  const sections={};
- for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['soundboard','Soundboard'],['studio','Voice Library'],['activity','Activity log']]){
+ for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['soundboard','Soundboard'],['studio','Voice Library'],['combat','Combat'],['activity','Activity log']]){
  const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.section=key;tabs.append(b);
  const section=document.createElement('div');section.className='keeper-section';section.hidden=true;roster.append(section);sections[key]=section;
  b.onclick=()=>{for(const [k,p] of Object.entries(sections))p.hidden=k!==key;for(const t of tabs.querySelectorAll('button'))t.setAttribute('aria-pressed',String(t===b));};
@@ -75,7 +75,7 @@ async function overseerView(){
  await descentKeeper(sections.descent,rows);
  await broadcastKeeper(sections.broadcast,rows);
  soundboardKeeper(sections.soundboard,rows);
- studioKeeper(sections.studio,rows);
+ studioKeeper(sections.studio,rows); combatKeeper(sections.combat,rows);
  const log=document.createElement('button');log.textContent='View activity log';sections.activity.append(log);
  const output=document.createElement('div');sections.activity.append(output);
  log.onclick=async()=>{const {data,error}=await api.from('keeper_activity').select('changed_at,crawler_id,actor,before_state,after_state').order('id',{ascending:false}).limit(30);output.textContent=error?error.message:'';for(const entry of data||[]){const p=document.createElement('pre');p.style.whiteSpace='pre-wrap';p.textContent=entry.changed_at+' | '+(rows.find(x=>x.id===entry.crawler_id)?.name||entry.crawler_id)+' | '+entry.actor+'\n'+JSON.stringify(entry.before_state)+' → '+JSON.stringify(entry.after_state);output.append(p);}};
@@ -414,3 +414,28 @@ function studioKeeper(panel,rows){
  };
  panel.querySelector('.studio-refresh').onclick=load;panel.querySelector('.studio-stop').onclick=()=>voice.stop();load();
 }
+
+function combatKeeper(panel,rows){
+ let encounter=null;
+ panel.innerHTML='<h2 style="color:#ef7777">PROJECT COMBAT PROTOCOL</h2><p>Keeper-controlled initiative and outcomes.</p><div class="combat-status" role="status"></div><div class="combat-control"></div>';
+ const status=panel.querySelector('.combat-status'),area=panel.querySelector('.combat-control');
+ async function refresh(){const {data,error}=await api.from('combat_encounters').select('*').eq('status','active').maybeSingle();if(error){status.textContent=error.message;return;}encounter=data;draw();}
+ async function change(patch){const {data,error}=await api.from('combat_encounters').update({...patch,revision:encounter.revision+1}).eq('id',encounter.id).eq('revision',encounter.revision).select().maybeSingle();if(error||!data){status.textContent=error?.message||'Encounter changed; refresh and retry.';await refresh();return;}encounter=data.status==='active'?data:null;draw();}
+ function draw(){area.replaceChildren();const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){status.textContent=e.message||String(e);}finally{b.disabled=false;}};return b;};
+ area.append(button('Refresh encounter',refresh));
+ if(!encounter){const f=document.createElement('form');f.innerHTML='<label>Encounter name<input name="title" required maxlength="120"></label><p>Select approved crawlers:</p>'+rows.filter(r=>(Array.isArray(r.official_crawlers)?r.official_crawlers[0]:r.official_crawlers)?.approved).map(r=>'<label><input type="checkbox" name="crawler" value="'+safe(r.id)+'" checked> '+safe(r.name)+'</label>').join('')+'<button>Start encounter</button>';f.onsubmit=async e=>{e.preventDefault();const v=new FormData(f),ids=v.getAll('crawler');if(!ids.length){status.textContent='Select at least one crawler.';return;}const combatants=rows.filter(r=>ids.includes(r.id)).map(r=>({id:crypto.randomUUID(),crawler_id:r.id,name:r.name,initiative:0}));const {error}=await api.from('combat_encounters').insert({title:String(v.get('title')).trim(),combatants});status.textContent=error?error.message:'Encounter started.';if(!error)await refresh();};area.append(f);return;}
+ const e=encounter, a=e.combatants;const h=document.createElement('h3');h.textContent=e.title+' · Round '+e.round;area.append(h);
+ area.append(button('Next turn',()=>change({turn_index:(e.turn_index+1)%a.length,round:e.round+(e.turn_index+1>=a.length?1:0)})),button('Sort initiative',()=>change({combatants:[...a].sort((x,y)=>y.initiative-x.initiative),turn_index:0})));
+ const enemy=document.createElement('form');enemy.innerHTML='<label>Enemy name<input name="name" required maxlength="120"></label><label>Max HP<input name="hp" type="number" min="1" max="1000000000" required></label><label>Initiative<input name="initiative" type="number" step="1" value="0" required></label><button>Add enemy</button>';enemy.onsubmit=async ev=>{ev.preventDefault();const v=new FormData(enemy);await change({combatants:[...a,{id:crypto.randomUUID(),name:String(v.get('name')).trim(),hp:Number(v.get('hp')),max_hp:Number(v.get('hp')),initiative:Number(v.get('initiative'))}]});};area.append(enemy);
+ a.forEach((x,i)=>{const card=document.createElement('div');card.style.cssText='border:1px solid '+(i===e.turn_index?'#43e7c4':'#35505e')+';padding:12px;margin:8px 0;border-radius:8px';card.innerHTML='<h3>'+safe(x.name)+(i===e.turn_index?' · CURRENT TURN':'')+'</h3><p class="combat-hp">'+(x.crawler_id?'Loading official HP…':x.hp+' / '+x.max_hp+' HP')+'</p><label>Initiative<input type="number" step="1" value="'+Number(x.initiative)+'"></label><label>Damage / healing amount<input type="number" min="1" max="1000000000" step="1" value="1"></label>';const [init,amount]=card.querySelectorAll('input');const hp=card.querySelector('.combat-hp');if(x.crawler_id)api.from('official_crawlers').select('hp,max_hp').eq('crawler_id',x.crawler_id).maybeSingle().then(({data})=>{hp.textContent=data?data.hp+' / '+data.max_hp+' HP':'HP unavailable';});
+ card.append(button('Set initiative',()=>{if(!Number.isSafeInteger(Number(init.value)))throw Error('Enter integer initiative.');return change({combatants:a.map(y=>y.id===x.id?{...y,initiative:Number(init.value)}:y)});}));
+ for(const [label,sign] of [['Damage',-1],['Heal',1]])card.append(button(label,async()=>{const n=Number(amount.value);if(!Number.isInteger(n)||n<1||n>1000000000)throw Error('Enter a valid amount.');if(x.crawler_id){const {error}=await api.rpc('combat_adjust_hp',{p_crawler:x.crawler_id,p_delta:sign*n});if(error)throw error;await refresh();}else await change({combatants:a.map(y=>y.id===x.id?{...y,hp:Math.max(0,Math.min(y.max_hp,y.hp+sign*n))}:y)});}));
+ if(x.crawler_id)for(const [key,title,line] of window.systemVoice.catalog.filter(v=>['critical-success','critical-failure','crawler-death'].includes(v[0])))card.append(button(title,async()=>{if(!confirm('Send '+title+' to '+x.name+'?'))return;const {error}=await api.from('system_transmissions').insert({crawler_id:x.crawler_id,batch_id:crypto.randomUUID(),title:'Soundboard · '+title,body:line,severity:'Private'});status.textContent=error?error.message:'Announcement sent.';}));area.append(card);});
+ for(const [label,state] of [['Declare victory','victory'],['End encounter','ended']])area.append(button(label,async()=>{if(confirm(label+'?'))await change({status:state});}));
+ }
+ refresh();
+}
+const combatPlayer=document.createElement('section');combatPlayer.id='combatPlayer';combatPlayer.hidden=true;document.getElementById('view').after(combatPlayer);
+let combatBusy=false;
+async function syncCombat(){if(combatBusy)return;if(!user){combatPlayer.hidden=true;combatPlayer.replaceChildren();return;}combatBusy=true;const uid=user.id;try{const {data:own}=await api.from('crawlers').select('id').eq('owner_id',uid).maybeSingle();if(user?.id!==uid)return;const {data,error}=await api.from('combat_encounters').select('*').eq('status','active').maybeSingle();if(user?.id!==uid)return;if(error||!own||!data||!data.combatants.some(x=>x.crawler_id===own.id)){combatPlayer.hidden=true;combatPlayer.replaceChildren();return;}const current=data.combatants[data.turn_index];combatPlayer.hidden=false;combatPlayer.innerHTML='<h2 style="color:#ef7777">COMBAT · '+safe(data.title)+'</h2><p>Round '+data.round+' · '+safe(current?.name||'')+(current?.crawler_id===own.id?' · YOUR TURN!':'')+'</p>'+data.combatants.map((x,i)=>'<p style="color:'+(i===data.turn_index?'#43e7c4':'inherit')+'">'+(i===data.turn_index?'▶ ':'')+safe(x.name)+' · Initiative '+Number(x.initiative)+(x.crawler_id?'': ' · HP '+Number(x.hp)+' / '+Number(x.max_hp))+'</p>').join('');}finally{combatBusy=false;}}
+setInterval(()=>syncCombat().catch(()=>{}),4000);window.addEventListener('focus',()=>syncCombat().catch(()=>{}));
