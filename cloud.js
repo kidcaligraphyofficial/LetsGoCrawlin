@@ -34,7 +34,7 @@ async function overseerView(){
  b.onclick=()=>{for(const [k,p] of Object.entries(sections))p.hidden=k!==key;for(const t of tabs.querySelectorAll('button'))t.setAttribute('aria-pressed',String(t===b));};
  }
  tabs.querySelector('button').click();
- sections.jackpot.textContent='Project JACKPOT — coming soon.';
+ 
  const heading=document.createElement('h3');heading.textContent='Registered crawlers: '+rows.length;sections.crawlers.append(heading);
  for(const c of rows){
  const o=Array.isArray(c.official_crawlers)?c.official_crawlers[0]:c.official_crawlers;
@@ -70,6 +70,7 @@ async function overseerView(){
  }
  await arsenalKeeper(sections.arsenal,rows);
  await achievementKeeper(sections.achievements,rows);
+ await jackpotKeeper(sections.jackpot,rows);
  const log=document.createElement('button');log.textContent='View activity log';sections.activity.append(log);
  const output=document.createElement('div');sections.activity.append(output);
  log.onclick=async()=>{const {data,error}=await api.from('keeper_activity').select('changed_at,crawler_id,actor,before_state,after_state').order('id',{ascending:false}).limit(30);output.textContent=error?error.message:'';for(const entry of data||[]){const p=document.createElement('pre');p.style.whiteSpace='pre-wrap';p.textContent=entry.changed_at+' | '+(rows.find(x=>x.id===entry.crawler_id)?.name||entry.crawler_id)+' | '+entry.actor+'\n'+JSON.stringify(entry.before_state)+' → '+JSON.stringify(entry.after_state);output.append(p);}};
@@ -246,3 +247,21 @@ function showAchievementNotice(){
  dialog.addEventListener('cancel',e=>{e.preventDefault();acknowledge();});
  dialog.showModal();
 }
+
+async function jackpotKeeper(panel,rows){
+ panel.innerHTML='<h2 style="color:#fbbf24">PROJECT JACKPOT</h2><form><label>Box name<input name="title" required maxlength="120"></label><label>Tier<select name="tier">'+['Bronze','Silver','Gold','Platinum','Legendary','Celestial'].map(t=>'<option>'+t+'</option>').join('')+'</select></label><label>Description<textarea name="description"></textarea></label><h3>Reward pool</h3><p>Enter positive weights for eligible items; zero excludes an item.</p><div class="jackpot-pool"></div><button>Create loot box</button></form><h3>Award unopened box</h3><form><label>Box<select name="template"></select></label><label>Recipient<select name="recipient"><option value="all">All registered crawlers</option>'+rows.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join('')+'</select></label><button>Award box</button></form><p role="status"></p><div class="jackpot-library"></div>';
+ const [create,award]=panel.querySelectorAll('form'),status=panel.querySelector('[role=status]'),pool=panel.querySelector('.jackpot-pool');
+ const {data:items,error}=await api.from('arsenal_items').select('id,name,rarity').order('name');
+ if(error){status.textContent=error.message;return;}
+ pool.innerHTML=items.map(x=>'<div class="item"><label>'+safe(x.name)+' · '+safe(x.rarity)+'<input type="number" min="0" max="1000000" step="1" value="0" data-item="'+safe(x.id)+'"></label><small>0%</small></div>').join('')||'<p>Create Arsenal items first.</p>';
+ const inputs=[...pool.querySelectorAll('input')];
+ function recalc(){const total=inputs.reduce((n,x)=>n+Math.max(0,Number(x.value)||0),0);for(const x of inputs)x.closest('.item').querySelector('small').textContent=(total?Number(x.value)/total*100:0).toFixed(2)+'%';}
+ pool.oninput=recalc;
+ async function load(){const {data,error}=await api.from('loot_templates').select('id,name,tier,description,loot_pool(weight,item_id)').order('name');if(error){status.textContent=error.message;return;}award.elements.namedItem('template').innerHTML=data.filter(x=>x.loot_pool.length).map(x=>'<option value="'+safe(x.id)+'">'+safe(x.tier)+' · '+safe(x.name)+'</option>').join('');panel.querySelector('.jackpot-library').innerHTML='<h3>Box library</h3>'+data.map(x=>{const total=x.loot_pool.reduce((n,p)=>n+p.weight,0);return '<div class="item"><strong>'+safe(x.tier)+' · '+safe(x.name)+'</strong><p>'+safe(x.description)+'</p>'+x.loot_pool.map(p=>'<p>'+safe(items.find(i=>i.id===p.item_id)?.name)+' — '+(p.weight/total*100).toFixed(2)+'%</p>').join('')+(total?'':'<p>Incomplete pool; cannot award.</p>')+'</div>';}).join('');}
+ create.onsubmit=async e=>{e.preventDefault();const weights=inputs.filter(x=>Number(x.value)>0).map(x=>({item_id:x.dataset.item,weight:Number(x.value)}));if(!weights.length){status.textContent='Choose at least one reward.';return;}const f=new FormData(create),b=create.querySelector('button');b.disabled=true;try{const {data,error}=await api.from('loot_templates').insert({name:String(f.get('title')).trim(),tier:f.get('tier'),description:f.get('description')}).select('id').single();if(error){status.textContent=error.message;return;}const {error:err}=await api.from('loot_pool').insert(weights.map(w=>({...w,template_id:data.id})));status.textContent=err?'Box saved without pool: '+err.message:'Loot box created.';if(!err){create.reset();recalc();}await load();}finally{b.disabled=false;}};
+ award.onsubmit=async e=>{e.preventDefault();const f=new FormData(award),id=f.get('template'),recipient=f.get('recipient'),targets=recipient==='all'?rows:rows.filter(x=>x.id===recipient);if(!id||!targets.length||!confirm('Award one unopened box to '+targets.length+' crawler(s)?'))return;const b=award.querySelector('button');b.disabled=true;try{const {error}=await api.from('loot_awards').insert(targets.map(x=>({crawler_id:x.id,template_id:id})));status.textContent=error?error.message:'Loot boxes awarded.';if(!error)syncLoot();}finally{b.disabled=false;}};
+ await load();
+}
+let lootBusy=false,lootFingerprint='';
+async function syncLoot(){if(lootBusy)return;if(!user){el('officialLoot')?.remove();lootFingerprint='';return;}const uid=user.id;lootBusy=true;try{const {data:c,error}=await api.from('crawlers').select('id').eq('owner_id',uid).maybeSingle();if(error||!c||user?.id!==uid)return;const {data,error:err}=await api.from('loot_awards').select('id,awarded_at,loot_templates(name,tier,description)').eq('crawler_id',c.id).order('awarded_at',{ascending:false});if(err||user?.id!==uid)return;const fp=JSON.stringify([uid,data]);if(fp===lootFingerprint&&el('officialLoot'))return;lootFingerprint=fp;let panel=el('officialLoot');if(!panel){panel=document.createElement('section');panel.id='officialLoot';el('view').after(panel);}panel.innerHTML='<h2 style="color:#fbbf24">Loot box collection</h2><p>'+data.length+' unopened · Opening coming soon</p>'+data.map(a=>'<div class="item"><strong>🎁 '+safe(a.loot_templates?.tier)+' · '+safe(a.loot_templates?.name)+'</strong><p>'+safe(a.loot_templates?.description)+'</p></div>').join('');}finally{lootBusy=false;}}
+setInterval(syncLoot,4000);window.addEventListener('focus',syncLoot);
