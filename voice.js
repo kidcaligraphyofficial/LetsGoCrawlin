@@ -14,7 +14,6 @@ const catalog=[
 ['quest-failed','Quest failed',"I'd call you a disappointment, but that implies I had expectations."],
 ['broadcast-emergency','Emergency','Attention! You should probably duck.'],
 ['crawler-death','Crawler death','And another one bites the dust.'],
-['laugh','Sarcastic laughter','Ha. Ha. Ha. Oh, you were serious?'],
 ['descent','Floor descent','Going down! Your life expectancy, that is.'],
 ['critical-success','Critical success','Even a broken clock is right twice a day!'],
 ['critical-failure','Critical failure','That was certainly a decision. Not a good decision.'],
