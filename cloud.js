@@ -49,7 +49,12 @@ async function overseerView(){
  }
  const label=document.createElement('label');const check=document.createElement('input');check.type='checkbox';check.checked=!!o?.approved;label.append(check,' Approve attributes');card.append(label);
  const btn=document.createElement('button');btn.type='submit';btn.textContent='Save official state';card.append(btn);
- const status=document.createElement('p');card.append(status);sections.crawlers.append(card);
+ const status=document.createElement('p');card.append(status);
+ const entry=document.createElement('details');entry.className='keeper-crawler';entry.name='keeper-crawler-roster';
+ const summary=document.createElement('summary');
+ summary.innerHTML='<span class="crawler-summary-name">'+safe(c.name)+'</span><span class="crawler-summary-meta">'+safe(c.race)+' · Level '+safe(v.level)+' · Floor '+safe(v.floor)+' · '+(o?.approved?'✓ Approved':'Pending approval')+'</span>';
+ entry.append(summary,card);sections.crawlers.append(entry);
+ entry.addEventListener('toggle',()=>{if(entry.open)for(const other of sections.crawlers.querySelectorAll('details.keeper-crawler'))if(other!==entry)other.open=false;});
  card.onsubmit=async e=>{
  e.preventDefault();if(generation!==overseerGeneration||!user)return;
  const f=new FormData(card);const payload={crawler_id:c.id,approved:check.checked,stats:{}};
@@ -59,7 +64,8 @@ async function overseerView(){
  if(!confirm('Save official state for '+c.name+'?'))return;
  btn.disabled=true;
  const {error}=await api.from('official_crawlers').upsert(payload,{onConflict:'crawler_id'});
- status.textContent=error?error.message:'Official state saved. Reload roster to see latest approval status.';btn.disabled=false;
+ status.textContent=error?error.message:'Official state saved.';btn.disabled=false;
+ if(!error)summary.querySelector('.crawler-summary-meta').textContent=c.race+' · Level '+payload.level+' · Floor '+payload.floor+' · '+(payload.approved?'✓ Approved':'Pending approval');
  };
  }
  await arsenalKeeper(sections.arsenal,rows);
