@@ -53,6 +53,7 @@ async function overseerView(){
  status.textContent=error?error.message:'Official state saved. Reload roster to see latest approval status.';btn.disabled=false;
  };
  }
+ await arsenalKeeper(roster,rows);
  const log=document.createElement('button');log.textContent='View activity log';roster.append(log);
  const output=document.createElement('div');roster.append(output);
  log.onclick=async()=>{const {data,error}=await api.from('keeper_activity').select('changed_at,crawler_id,actor,before_state,after_state').order('id',{ascending:false}).limit(30);output.textContent=error?error.message:'';for(const entry of data||[]){const p=document.createElement('pre');p.style.whiteSpace='pre-wrap';p.textContent=entry.changed_at+' | '+(rows.find(x=>x.id===entry.crawler_id)?.name||entry.crawler_id)+' | '+entry.actor+'\n'+JSON.stringify(entry.before_state)+' → '+JSON.stringify(entry.after_state);output.append(p);}};
@@ -138,3 +139,41 @@ async function syncOfficial(){
 }
 setInterval(syncOfficial,4000);
 window.addEventListener('focus',syncOfficial);
+
+const arsenalSlots=['Head','Chest','Hands','Legs','Feet','Neck','Main hand','Off hand','Ring 1','Ring 2'];
+const arsenalRarities=['Common','Uncommon','Rare','Epic','Legendary','Mythic'];
+const arsenalAttrs=['Strength','Dexterity','Constitution','Intelligence','Charisma'];
+async function arsenalKeeper(roster,rows){
+ const panel=document.createElement('section');roster.append(panel);
+ panel.innerHTML='<h2>Dimensional Arsenal — Item creator</h2><form><label>Name<input name="name" required maxlength="120"></label><label>Description<textarea name="description"></textarea></label><label>Slot<select name="slot">'+arsenalSlots.map(x=>'<option>'+x+'</option>').join('')+'</select></label><label>Rarity<select name="rarity">'+arsenalRarities.map(x=>'<option>'+x+'</option>').join('')+'</select></label><div class="grid">'+arsenalAttrs.map(x=>'<label>'+x+' modifier<input type="number" step="any" name="'+x.toLowerCase()+'" value="0" required></label>').join('')+'</div><button>Create item</button></form><h3>Award equipment</h3><form><label>Item<select name="item"></select></label><label>Crawler<select name="crawler">'+rows.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join('')+'</select></label><button>Award item</button></form><p role="status"></p>';
+ const [create,award]=panel.querySelectorAll('form'), status=panel.querySelector('[role=status]');
+ let library=[];
+ async function load(){const {data,error}=await api.from('arsenal_items').select('*').order('name');if(error){status.textContent=error.message;return;}library=data;award.elements.item.innerHTML=data.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+' · '+safe(x.slot)+'</option>').join('');}
+ create.onsubmit=async e=>{e.preventDefault();const p=Object.fromEntries(new FormData(create));for(const a of arsenalAttrs)p[a.toLowerCase()]=Number(p[a.toLowerCase()]);const {error}=await api.from('arsenal_items').insert(p);status.textContent=error?error.message:'Item created.';if(!error){create.reset();await load();}};
+ award.onsubmit=async e=>{e.preventDefault();const item=library.find(x=>x.id===award.elements.item.value);if(!item||!award.elements.crawler.value)return;if(!confirm('Award '+item.name+'?'))return;const {error}=await api.from('arsenal_owned').insert({item_id:item.id,slot:item.slot,crawler_id:award.elements.crawler.value});status.textContent=error?error.message:'Equipment awarded.';};
+ await load();
+}
+let arsenalBusy=false, arsenalFingerprint='';
+async function syncArsenal(){
+ if(arsenalBusy)return;
+ if(!user){document.getElementById('arsenalPlayer')?.remove();arsenalFingerprint='';return;}
+ arsenalBusy=true;const uid=user.id;
+ try{
+ const {data:character,error}=await api.from('crawlers').select('id,official_crawlers(*)').eq('owner_id',uid).maybeSingle();
+ if(error||user?.id!==uid||!character)return;
+ const {data:owned,error:err}=await api.from('arsenal_owned').select('id,slot,equipped,arsenal_items(*)').eq('crawler_id',character.id).order('id');
+ if(err||user?.id!==uid)return;
+ const official=Array.isArray(character.official_crawlers)?character.official_crawlers[0]:character.official_crawlers;
+ const fingerprint=JSON.stringify([uid,official,owned]);
+ if(fingerprint===arsenalFingerprint&&el('arsenalPlayer'))return;
+ arsenalFingerprint=fingerprint;
+ let panel=el('arsenalPlayer');if(!panel){panel=document.createElement('section');panel.id='arsenalPlayer';el('nav').after(panel);}
+ const bonuses=Object.fromEntries(arsenalAttrs.map(a=>[a,owned.filter(x=>x.equipped).reduce((n,x)=>n+Number(x.arsenal_items?.[a.toLowerCase()]||0),0)]));
+ panel.innerHTML='<h2>Dimensional Arsenal</h2><p class="note">Official base + equipped modifiers. '+(official?.approved?'Approved base':'Base pending approval')+'</p><div class="grid">'+arsenalAttrs.map(a=>{const base=official?.stats?.[a];return '<div class="stat">'+a+'<br><strong>'+((base==null)?'??':Number(base)+bonuses[a])+'</strong><p>Base '+safe(base??'??')+' / Gear '+(bonuses[a]>=0?'+':'')+bonuses[a]+'</p></div>';}).join('')+'</div><h3>Awarded equipment</h3><p role="status"></p>';
+ const status=panel.querySelector('[role=status]');
+ for(const row of owned){const item=row.arsenal_items;if(!item)continue;const card=document.createElement('div');card.className='item';card.innerHTML='<strong>'+safe(item.name)+'</strong><p>'+safe(item.rarity)+' · '+safe(row.slot)+'</p><p>'+safe(item.description)+'</p><p>'+arsenalAttrs.filter(a=>Number(item[a.toLowerCase()])!==0).map(a=>safe(a)+' '+(Number(item[a.toLowerCase()])>0?'+':'')+safe(item[a.toLowerCase()])).join(' / ')+'</p>';const b=document.createElement('button');b.textContent=row.equipped?'Unequip':'Equip';card.append(b);panel.append(card);b.onclick=async()=>{b.disabled=true;const {error}=await api.from('arsenal_owned').update({equipped:!row.equipped}).eq('id',row.id);if(error){status.textContent=error.code==='23505'?'Unequip the existing item in this slot first.':error.message;b.disabled=false;}else{arsenalFingerprint='';await syncArsenal();}};}
+ if(!owned.length)panel.append('No equipment awarded yet.');
+ }finally{arsenalBusy=false;}
+}
+setInterval(syncArsenal,4000);
+window.addEventListener('focus',syncArsenal);
