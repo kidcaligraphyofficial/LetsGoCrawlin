@@ -22,12 +22,41 @@ async function overseerView(){
  el('keeperToggle').textContent=roster.hidden?'Enter Keeper Mode':'Exit Keeper Mode';
  if(roster.hidden)return;
  roster.textContent='Loading crawler roster...';
- const {data:rows,error}=await api.from('crawlers').select('name,race,class_name,level,floor,hp,max_hp').order('name');
+ const {data:rows,error}=await api.from('crawlers').select('id,name,race,class_name,level,floor,hp,max_hp,stats,official_crawlers(*)').order('name');
  if(generation!==overseerGeneration)return;
  roster.replaceChildren();
  if(error){roster.textContent=error.message;return;}
  const heading=document.createElement('h3');heading.textContent='Registered crawlers: '+rows.length;roster.append(heading);
- for(const c of rows){const p=document.createElement('p');p.textContent=c.name+' | '+c.race+' | '+c.class_name+' | Level '+c.level+' | Floor '+c.floor+' | HP '+c.hp+'/'+c.max_hp;roster.append(p);}
+ for(const c of rows){
+ const o=Array.isArray(c.official_crawlers)?c.official_crawlers[0]:c.official_crawlers;
+ const v=o||c;
+ const card=document.createElement('form');card.style.cssText='border:1px solid #35505e;padding:14px;margin:12px 0;border-radius:8px';
+ card.innerHTML='<h3>'+safe(c.name)+'</h3><p>'+safe(c.race)+' | '+(o?.approved?'Stats approved':'Stats pending')+'</p>';
+ const fields=[['class_name','Class'],['level','Level'],['floor','Floor'],['hp','HP'],['max_hp','Max HP']];
+ const stats=['Strength','Dexterity','Constitution','Intelligence','Charisma'];
+ for(const [key,label] of [...fields,...stats.map(x=>[x,x])]){
+ const l=document.createElement('label');l.textContent=label;
+ const input=document.createElement('input');input.name=key;input.type=key==='class_name'?'text':'number';input.step=stats.includes(key)?'any':'1';input.value=(stats.includes(key)?v.stats?.[key]:v[key])??'';l.append(input);card.append(l);
+ }
+ const label=document.createElement('label');const check=document.createElement('input');check.type='checkbox';check.checked=!!o?.approved;label.append(check,' Approve attributes');card.append(label);
+ const btn=document.createElement('button');btn.type='submit';btn.textContent='Save official state';card.append(btn);
+ const status=document.createElement('p');card.append(status);roster.append(card);
+ card.onsubmit=async e=>{
+ e.preventDefault();if(generation!==overseerGeneration||!user)return;
+ const f=new FormData(card);const payload={crawler_id:c.id,approved:check.checked,stats:{}};
+ for(const [k] of fields)payload[k]=k==='class_name'?String(f.get(k)):Number(f.get(k));
+ for(const k of stats)payload.stats[k]=f.get(k)===''?null:Number(f.get(k));
+ if(check.checked&&stats.some(k=>payload.stats[k]===null)){status.textContent='Enter all five attributes before approval.';return;}
+ if(!confirm('Save official state for '+c.name+'?'))return;
+ btn.disabled=true;
+ const {error}=await api.from('official_crawlers').upsert(payload,{onConflict:'crawler_id'});
+ status.textContent=error?error.message:'Official state saved. Reload roster to see latest approval status.';btn.disabled=false;
+ };
+ }
+ const log=document.createElement('button');log.textContent='View activity log';roster.append(log);
+ const output=document.createElement('div');roster.append(output);
+ log.onclick=async()=>{const {data,error}=await api.from('keeper_activity').select('changed_at,crawler_id,actor,before_state,after_state').order('id',{ascending:false}).limit(30);output.textContent=error?error.message:'';for(const entry of data||[]){const p=document.createElement('pre');p.style.whiteSpace='pre-wrap';p.textContent=entry.changed_at+' | '+(rows.find(x=>x.id===entry.crawler_id)?.name||entry.crawler_id)+' | '+entry.actor+'\n'+JSON.stringify(entry.before_state)+' → '+JSON.stringify(entry.after_state);output.append(p);}};
+
  };
 }
 
@@ -69,10 +98,12 @@ async function uploadCharacter(){
 async function downloadCharacter(){
   if(!user)return;
   message('Checking cloud character...');
-  const {data,error}=await api.from('crawlers').select('*').eq('owner_id',user.id).maybeSingle();
+  const {data,error}=await api.from('crawlers').select('*,official_crawlers(*)').eq('owner_id',user.id).maybeSingle();
   if(error){message('Cloud load failed: '+error.message);return;}
   if(!data){message('No cloud character yet. Use Upload this local character first.');return;}
   if(!confirm('Replace the character in this browser with your saved cloud character? Export a local backup first if you want to keep it.'))return;
+  const official=Array.isArray(data.official_crawlers)?data.official_crawlers[0]:data.official_crawlers;
+  if(official)Object.assign(data,{class_name:official.class_name,level:official.level,floor:official.floor,hp:official.hp,max_hp:official.max_hp,stats:official.approved?official.stats:data.stats});
   s={...s,name:data.name,race:data.race,className:data.class_name,level:data.level,floor:data.floor,hp:data.hp,maxHp:data.max_hp,stats:data.stats,notes:data.notes,inventory:data.inventory,abilities:data.abilities,achievements:data.achievements,rolls:data.roll_history};
   save();render();message('Cloud character loaded into your browser.');
 }
