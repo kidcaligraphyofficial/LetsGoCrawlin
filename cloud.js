@@ -26,7 +26,16 @@ async function overseerView(){
  if(generation!==overseerGeneration)return;
  roster.replaceChildren();
  if(error){roster.textContent=error.message;return;}
- const heading=document.createElement('h3');heading.textContent='Registered crawlers: '+rows.length;roster.append(heading);
+ const tabs=document.createElement('div');tabs.className='keeper-tabs';tabs.setAttribute('aria-label','Keeper sections');roster.append(tabs);
+ const sections={};
+ for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['activity','Activity log']]){
+ const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.section=key;tabs.append(b);
+ const section=document.createElement('div');section.className='keeper-section';section.hidden=true;roster.append(section);sections[key]=section;
+ b.onclick=()=>{for(const [k,p] of Object.entries(sections))p.hidden=k!==key;for(const t of tabs.querySelectorAll('button'))t.setAttribute('aria-pressed',String(t===b));};
+ }
+ tabs.querySelector('button').click();
+ sections.jackpot.textContent='Project JACKPOT — coming soon.';
+ const heading=document.createElement('h3');heading.textContent='Registered crawlers: '+rows.length;sections.crawlers.append(heading);
  for(const c of rows){
  const o=Array.isArray(c.official_crawlers)?c.official_crawlers[0]:c.official_crawlers;
  const v=o||c;
@@ -40,7 +49,7 @@ async function overseerView(){
  }
  const label=document.createElement('label');const check=document.createElement('input');check.type='checkbox';check.checked=!!o?.approved;label.append(check,' Approve attributes');card.append(label);
  const btn=document.createElement('button');btn.type='submit';btn.textContent='Save official state';card.append(btn);
- const status=document.createElement('p');card.append(status);roster.append(card);
+ const status=document.createElement('p');card.append(status);sections.crawlers.append(card);
  card.onsubmit=async e=>{
  e.preventDefault();if(generation!==overseerGeneration||!user)return;
  const f=new FormData(card);const payload={crawler_id:c.id,approved:check.checked,stats:{}};
@@ -53,10 +62,10 @@ async function overseerView(){
  status.textContent=error?error.message:'Official state saved. Reload roster to see latest approval status.';btn.disabled=false;
  };
  }
- await arsenalKeeper(roster,rows);
- await achievementKeeper(roster,rows);
- const log=document.createElement('button');log.textContent='View activity log';roster.append(log);
- const output=document.createElement('div');roster.append(output);
+ await arsenalKeeper(sections.arsenal,rows);
+ await achievementKeeper(sections.achievements,rows);
+ const log=document.createElement('button');log.textContent='View activity log';sections.activity.append(log);
+ const output=document.createElement('div');sections.activity.append(output);
  log.onclick=async()=>{const {data,error}=await api.from('keeper_activity').select('changed_at,crawler_id,actor,before_state,after_state').order('id',{ascending:false}).limit(30);output.textContent=error?error.message:'';for(const entry of data||[]){const p=document.createElement('pre');p.style.whiteSpace='pre-wrap';p.textContent=entry.changed_at+' | '+(rows.find(x=>x.id===entry.crawler_id)?.name||entry.crawler_id)+' | '+entry.actor+'\n'+JSON.stringify(entry.before_state)+' → '+JSON.stringify(entry.after_state);output.append(p);}};
 
  };
