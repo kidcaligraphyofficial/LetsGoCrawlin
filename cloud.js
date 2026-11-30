@@ -64,6 +64,7 @@ const el = id => document.getElementById(id);
 const message = msg => { if(el('cloudStatus')) el('cloudStatus').textContent = msg; };
 const safe = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function authView(){
+  setTimeout(syncOfficial,0);
   setTimeout(overseerView,0);
   if(!el('cloudAuth')) return;
   if(user) {
@@ -103,7 +104,7 @@ async function downloadCharacter(){
   if(!data){message('No cloud character yet. Use Upload this local character first.');return;}
   if(!confirm('Replace the character in this browser with your saved cloud character? Export a local backup first if you want to keep it.'))return;
   const official=Array.isArray(data.official_crawlers)?data.official_crawlers[0]:data.official_crawlers;
-  if(official)Object.assign(data,{class_name:official.class_name,level:official.level,floor:official.floor,hp:official.hp,max_hp:official.max_hp,stats:official.approved?official.stats:data.stats});
+  if(official)Object.assign(data,{class_name:official.class_name,level:official.level,floor:official.floor,hp:official.hp,max_hp:official.max_hp,stats:official.stats});
   s={...s,name:data.name,race:data.race,className:data.class_name,level:data.level,floor:data.floor,hp:data.hp,maxHp:data.max_hp,stats:data.stats,notes:data.notes,inventory:data.inventory,abilities:data.abilities,achievements:data.achievements,rolls:data.roll_history};
   save();render();message('Cloud character loaded into your browser.');
 }
@@ -115,3 +116,25 @@ window.cloudInit=async ()=>{
 };
 api.auth.onAuthStateChange((_event,session)=>{user=session?.user||null;authView();});
 window.cloudInit();
+
+let syncBusy=false, lastOfficial='', syncOwner=null;
+async function syncOfficial(){
+ if(syncBusy)return;
+ if(!user){window.officialState=null;lastOfficial='';syncOwner=null;return;}
+ const uid=user.id;syncBusy=true;
+ try{
+ const {data,error}=await api.from('crawlers').select('id,official_crawlers(*)').eq('owner_id',uid).maybeSingle();
+ if(error||user?.id!==uid)return;
+ const o=Array.isArray(data?.official_crawlers)?data.official_crawlers[0]:data?.official_crawlers;
+ if(!o){window.officialState=null;lastOfficial='';return;}
+ const fingerprint=JSON.stringify(o);
+ if(syncOwner===uid&&lastOfficial===fingerprint)return;
+ // Avoid replacing a field while the player is typing.
+ if(document.activeElement?.closest('#view')&&['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;
+ syncOwner=uid;lastOfficial=fingerprint;window.officialState=o;
+ Object.assign(s,{className:o.class_name,level:o.level,floor:o.floor,hp:o.hp,maxHp:o.max_hp,stats:{...o.stats}});
+ save();render();message('SYSTEM: Official character state synchronized. '+(o.approved?'Attributes approved.':'Attributes pending approval.'));
+ }finally{syncBusy=false;}
+}
+setInterval(syncOfficial,4000);
+window.addEventListener('focus',syncOfficial);
