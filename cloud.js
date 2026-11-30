@@ -54,6 +54,7 @@ async function overseerView(){
  };
  }
  await arsenalKeeper(roster,rows);
+ await achievementKeeper(roster,rows);
  const log=document.createElement('button');log.textContent='View activity log';roster.append(log);
  const output=document.createElement('div');roster.append(output);
  log.onclick=async()=>{const {data,error}=await api.from('keeper_activity').select('changed_at,crawler_id,actor,before_state,after_state').order('id',{ascending:false}).limit(30);output.textContent=error?error.message:'';for(const entry of data||[]){const p=document.createElement('pre');p.style.whiteSpace='pre-wrap';p.textContent=entry.changed_at+' | '+(rows.find(x=>x.id===entry.crawler_id)?.name||entry.crawler_id)+' | '+entry.actor+'\n'+JSON.stringify(entry.before_state)+' → '+JSON.stringify(entry.after_state);output.append(p);}};
@@ -178,3 +179,31 @@ async function syncArsenal(){
 }
 setInterval(syncArsenal,4000);
 window.addEventListener('focus',syncArsenal);
+
+async function achievementKeeper(roster,rows){
+ const panel=document.createElement('section');roster.append(panel);
+ panel.innerHTML='<h2 style="color:#fbbf24">Achievement Engine</h2><form><label>Achievement name<input name="title" required maxlength="120"></label><label>System description<textarea name="description"></textarea></label><button>Create achievement</button></form><h3>Award achievement</h3><form><label>Achievement<select name="template"></select></label><label>Recipient<select name="recipient"><option value="all">All registered crawlers</option>'+rows.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join('')+'</select></label><button>Award achievement</button></form><p role="status"></p>';
+ const [create,award]=panel.querySelectorAll('form'),status=panel.querySelector('[role=status]');
+ async function load(){const {data,error}=await api.from('achievement_templates').select('*').order('name');if(error){status.textContent=error.message;return;}award.elements.namedItem('template').innerHTML=data.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join('');}
+ create.onsubmit=async e=>{e.preventDefault();const f=new FormData(create);const b=create.querySelector('button');b.disabled=true;try{const {error}=await api.from('achievement_templates').insert({name:String(f.get('title')).trim(),description:f.get('description')});status.textContent=error?error.message:'Achievement created.';if(!error){create.reset();await load();}}finally{b.disabled=false;}};
+ award.onsubmit=async e=>{e.preventDefault();const f=new FormData(award),id=f.get('template'),recipient=f.get('recipient');if(!id||!recipient)return;const targets=recipient==='all'?rows:rows.filter(x=>x.id===recipient);if(!targets.length||!confirm('Award achievement to '+targets.length+' crawler(s)?'))return;const b=award.querySelector('button');b.disabled=true;try{const {error}=await api.from('achievement_awards').upsert(targets.map(x=>({crawler_id:x.id,template_id:id})),{onConflict:'crawler_id,template_id',ignoreDuplicates:true});status.textContent=error?error.message:'Award processed. Existing awards are not duplicated.';}finally{b.disabled=false;}};
+ await load();
+}
+let achievementBusy=false,achievementFingerprint='';
+async function syncAchievements(){
+ if(achievementBusy)return;
+ if(!user){el('officialAchievements')?.remove();achievementFingerprint='';return;}
+ const uid=user.id;achievementBusy=true;
+ try{
+ const {data:character,error}=await api.from('crawlers').select('id').eq('owner_id',uid).maybeSingle();
+ if(error||!character||user?.id!==uid)return;
+ const {data, error:err}=await api.from('achievement_awards').select('id,awarded_at,achievement_templates(name,description)').eq('crawler_id',character.id).order('awarded_at',{ascending:false});
+ if(err||user?.id!==uid)return;
+ const fingerprint=JSON.stringify([uid,data]);if(fingerprint===achievementFingerprint&&el('officialAchievements'))return;
+ achievementFingerprint=fingerprint;
+ let panel=el('officialAchievements');if(!panel){panel=document.createElement('section');panel.id='officialAchievements';el('view').after(panel);}
+ panel.innerHTML='<h2 style="color:#fbbf24">Official achievements</h2><p class="note">Keeper awarded · '+data.length+' unlocked</p>'+data.map(a=>'<div class="item"><strong style="color:#fbbf24">★ '+safe(a.achievement_templates?.name)+'</strong><p>'+safe(a.achievement_templates?.description)+'</p><small>'+safe(new Date(a.awarded_at).toLocaleString())+'</small></div>').join('')+(data.length?'':'<p>No official achievements yet.</p>');
+ }finally{achievementBusy=false;}
+}
+setInterval(syncAchievements,4000);
+window.addEventListener('focus',syncAchievements);
