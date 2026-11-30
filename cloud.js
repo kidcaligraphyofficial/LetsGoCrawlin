@@ -198,10 +198,12 @@ window.addEventListener('focus',syncArsenal);
 
 async function achievementKeeper(roster,rows){
  const panel=document.createElement('section');roster.append(panel);
- panel.innerHTML='<h2 style="color:#fbbf24">Achievement Engine</h2><form><label>Achievement name<input name="title" required maxlength="120"></label><label>System description<textarea name="description"></textarea></label><button>Create achievement</button></form><h3>Award achievement</h3><form><label>Achievement<select name="template"></select></label><label>Recipient<select name="recipient"><option value="all">All registered crawlers</option>'+rows.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join('')+'</select></label><button>Award achievement</button></form><p role="status"></p>';
+ panel.innerHTML='<h2 style="color:#fbbf24">Achievement Engine</h2><form><label>Achievement name<input name="title" required maxlength="120"></label><label>System description<textarea name="description"></textarea></label><label>Optional loot box reward<select name="loot"><option value="">No loot box</option></select></label><button>Create achievement</button></form><h3>Award achievement</h3><form><label>Achievement<select name="template"></select></label><label>Recipient<select name="recipient"><option value="all">All registered crawlers</option>'+rows.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join('')+'</select></label><button>Award achievement</button></form><p role="status"></p>';
  const [create,award]=panel.querySelectorAll('form'),status=panel.querySelector('[role=status]');
+ const {data:boxes,error:boxError}=await api.from('loot_templates').select('id,name,tier,loot_pool(item_id)').order('name');
+ if(boxError){status.textContent=boxError.message;create.querySelector('button').disabled=true;}else create.elements.namedItem('loot').innerHTML='<option value="">No loot box</option>'+boxes.filter(x=>x.loot_pool.length).map(x=>'<option value="'+safe(x.id)+'">'+safe(x.tier)+' · '+safe(x.name)+'</option>').join('');
  async function load(){const {data,error}=await api.from('achievement_templates').select('*').order('name');if(error){status.textContent=error.message;return;}award.elements.namedItem('template').innerHTML=data.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join('');}
- create.onsubmit=async e=>{e.preventDefault();const f=new FormData(create);const b=create.querySelector('button');b.disabled=true;try{const {error}=await api.from('achievement_templates').insert({name:String(f.get('title')).trim(),description:f.get('description')});status.textContent=error?error.message:'Achievement created.';if(!error){create.reset();await load();}}finally{b.disabled=false;}};
+ create.onsubmit=async e=>{e.preventDefault();const f=new FormData(create);const b=create.querySelector('button');b.disabled=true;try{const {error}=await api.from('achievement_templates').insert({name:String(f.get('title')).trim(),description:f.get('description'),loot_template_id:f.get('loot')||null});status.textContent=error?error.message:'Achievement created.';if(!error){create.reset();await load();}}finally{b.disabled=false;}};
  award.onsubmit=async e=>{e.preventDefault();const f=new FormData(award),id=f.get('template'),recipient=f.get('recipient');if(!id||!recipient)return;const targets=recipient==='all'?rows:rows.filter(x=>x.id===recipient);if(!targets.length||!confirm('Award achievement to '+targets.length+' crawler(s)?'))return;const b=award.querySelector('button');b.disabled=true;try{const {error}=await api.from('achievement_awards').upsert(targets.map(x=>({crawler_id:x.id,template_id:id})),{onConflict:'crawler_id,template_id',ignoreDuplicates:true});status.textContent=error?error.message:'Award processed. Existing awards are not duplicated.';}finally{b.disabled=false;}};
  await load();
 }
@@ -213,13 +215,13 @@ async function syncAchievements(){
  try{
  const {data:character,error}=await api.from('crawlers').select('id').eq('owner_id',uid).maybeSingle();
  if(error||!character||user?.id!==uid)return;
- const {data, error:err}=await api.from('achievement_awards').select('id,awarded_at,achievement_templates(name,description)').eq('crawler_id',character.id).order('awarded_at',{ascending:false});
+ const {data, error:err}=await api.from('achievement_awards').select('id,awarded_at,achievement_templates(name,description,loot_templates(name,tier))').eq('crawler_id',character.id).order('awarded_at',{ascending:false});
  if(err||user?.id!==uid)return;
  const fingerprint=JSON.stringify([uid,data]);if(fingerprint===achievementFingerprint&&el('officialAchievements'))return;
  achievementFingerprint=fingerprint;
  queueAchievementNotices(uid,data);
  let panel=el('officialAchievements');if(!panel){panel=document.createElement('section');panel.id='officialAchievements';el('view').after(panel);}
- panel.innerHTML='<h2 style="color:#fbbf24">Official achievements</h2><p class="note">Keeper awarded · '+data.length+' unlocked</p>'+data.map(a=>'<div class="item"><strong style="color:#fbbf24">★ '+safe(a.achievement_templates?.name)+'</strong><p>'+safe(a.achievement_templates?.description)+'</p><small>'+safe(new Date(a.awarded_at).toLocaleString())+'</small></div>').join('')+(data.length?'':'<p>No official achievements yet.</p>');
+ panel.innerHTML='<h2 style="color:#fbbf24">Official achievements</h2><p class="note">Keeper awarded · '+data.length+' unlocked</p>'+data.map(a=>'<div class="item"><strong style="color:#fbbf24">★ '+safe(a.achievement_templates?.name)+'</strong><p>'+safe(a.achievement_templates?.description)+'</p>'+achievementReward(a)+'<small>'+safe(new Date(a.awarded_at).toLocaleString())+'</small></div>').join('')+(data.length?'':'<p>No official achievements yet.</p>');
  }finally{achievementBusy=false;}
 }
 setInterval(syncAchievements,4000);
@@ -240,7 +242,7 @@ function showAchievementNotice(){
  const a=noticeQueue.shift(),uid=noticeOwner;
  const dialog=document.createElement('dialog');dialog.id='systemInterrupt';dialog.dataset.award=a.id;
  dialog.setAttribute('aria-labelledby','interruptTitle');
- dialog.innerHTML='<div class="interrupt-card"><div class="interrupt-trophy" aria-hidden="true">🏆</div><p class="interrupt-kicker">INCOMING SYSTEM TRANSMISSION</p><h2 id="interruptTitle">NEW ACHIEVEMENT!</h2><h3>'+safe(a.achievement_templates?.name)+'</h3><p class="interrupt-description">'+safe(a.achievement_templates?.description)+'</p><p class="interrupt-added">ACHIEVEMENT ADDED TO COLLECTION</p><p class="interrupt-kicker">'+(noticeQueue.length?noticeQueue.length+' more queued':'')+'</p><button autofocus>ACKNOWLEDGE</button></div>';
+ dialog.innerHTML='<div class="interrupt-card"><div class="interrupt-trophy" aria-hidden="true">🏆</div><p class="interrupt-kicker">INCOMING SYSTEM TRANSMISSION</p><h2 id="interruptTitle">NEW ACHIEVEMENT!</h2><h3>'+safe(a.achievement_templates?.name)+'</h3><p class="interrupt-description">'+safe(a.achievement_templates?.description)+'</p>'+achievementReward(a)+'<p class="interrupt-added">ACHIEVEMENT ADDED TO COLLECTION</p><p class="interrupt-kicker">'+(noticeQueue.length?noticeQueue.length+' more queued':'')+'</p><button autofocus>ACKNOWLEDGE</button></div>';
  document.body.append(dialog);
  const acknowledge=()=>{noticeSeen.add(a.id);try{localStorage.setItem('lgc-achievement-seen-'+uid,JSON.stringify([...noticeSeen]));}catch{}dialog.close();dialog.remove();showAchievementNotice();};
  dialog.querySelector('button').onclick=acknowledge;
@@ -275,3 +277,5 @@ async function openJackpot(a){
  document.body.append(d);d.showModal();const b=d.querySelector('button');let busy=true;d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});d.addEventListener('close',()=>d.remove());b.onclick=()=>d.close();
  try{const {data,error}=await api.rpc('open_loot_box',{box_id:a.id});await new Promise(resolve=>setTimeout(resolve,1100));if(user?.id!==uid){d.close();return;}const out=d.querySelector('.jackpot-result');d.querySelector('.jackpot-chest').classList.add('revealed');if(error){out.textContent=error.message;}else{out.innerHTML='<strong class="rarity-'+safe(data.rarity)+'">'+safe(data.rarity)+' · '+safe(data.name)+'</strong><p>'+safe(data.description)+'</p><p>Reward delivered to your Arsenal. Try not to lose it.</p>';lootFingerprint='';await syncLoot();arsenalFingerprint='';await syncArsenal();}}catch(e){d.querySelector('.jackpot-result').textContent='Opening status uncertain. Refresh your collection to check your reward.';}finally{busy=false;b.disabled=false;}
 }
+
+function achievementReward(a){const box=a.achievement_templates?.loot_templates;return box?'<p class="achievement-reward">🎁 REWARD: 1 × '+safe(box.tier)+' · '+safe(box.name)+'</p>':'';}
