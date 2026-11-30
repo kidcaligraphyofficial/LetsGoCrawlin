@@ -146,17 +146,18 @@ async function syncOfficial(){
  if(!user){window.officialState=null;lastOfficial='';syncOwner=null;return;}
  const uid=user.id;syncBusy=true;
  try{
- const {data,error}=await api.from('crawlers').select('id,official_crawlers(*)').eq('owner_id',uid).maybeSingle();
+ const {data,error}=await api.from('crawlers').select('id,name,race,official_crawlers(*)').eq('owner_id',uid).maybeSingle();
  if(error||user?.id!==uid)return;
+ if(!data)return;
  const o=Array.isArray(data?.official_crawlers)?data.official_crawlers[0]:data?.official_crawlers;
- if(!o){window.officialState=null;lastOfficial='';return;}
- const fingerprint=JSON.stringify(o);
- if(syncOwner===uid&&lastOfficial===fingerprint)return;
+ const fingerprint=JSON.stringify([data.name,data.race,o]);
+ if(syncOwner===uid&&lastOfficial===fingerprint&&s.name===data.name&&s.race===data.race)return;
  // Avoid replacing a field while the player is typing.
  if(document.activeElement?.closest('#view')&&['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;
  syncOwner=uid;lastOfficial=fingerprint;window.officialState=o;
- Object.assign(s,{className:o.class_name,level:o.level,floor:o.floor,hp:o.hp,maxHp:o.max_hp,stats:{...o.stats}});
- save();render();message('SYSTEM: Official character state synchronized. '+(o.approved?'Attributes approved.':'Attributes pending approval.'));
+ Object.assign(s,{name:data.name,race:data.race});
+ if(o)Object.assign(s,{className:o.class_name,level:o.level,floor:o.floor,hp:o.hp,maxHp:o.max_hp,stats:{...o.stats}});
+ save();render();message('SYSTEM: Cloud character synchronized.'+(o?(o.approved?' Attributes approved.':' Attributes pending approval.') : ''));
  }finally{syncBusy=false;}
 }
 setInterval(syncOfficial,4000);
