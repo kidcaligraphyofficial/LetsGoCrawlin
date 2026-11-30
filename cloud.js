@@ -3,10 +3,39 @@ const endpoint = 'https://rylaamkbnewprsuvwtvf.supabase.co';
 const publishable = 'sb_publishable_hzPSPKKigRmyK7tdQW0O5A_YMklsFvQ';
 const api = createClient(endpoint, publishable);
 let user = null;
+
+let overseerGeneration=0;
+async function overseerView(){
+ const generation=++overseerGeneration;
+ document.getElementById('overseerPanel')?.remove();
+ if(!user)return;
+ const uid=user.id;
+ const {data,error}=await api.from('keeper_roles').select('role').eq('user_id',uid).maybeSingle();
+ if(generation!==overseerGeneration||user?.id!==uid||error||!data)return;
+ const panel=document.createElement('section');
+ panel.id='overseerPanel';
+ panel.style.cssText='border:1px solid #e9a34e;padding:18px;border-radius:12px;margin:16px 0;color:inherit';
+ panel.innerHTML='<h2 style="color:#e9a34e">PROJECT OVERSEER</h2><p>Authorized: '+safe(data.role.replaceAll('_',' '))+'</p><button id="keeperToggle">Enter Keeper Mode</button><div id="keeperRoster" hidden></div>';
+ el('cloudAuth').after(panel);
+ el('keeperToggle').onclick=async()=>{
+ const roster=el('keeperRoster'); roster.hidden=!roster.hidden;
+ el('keeperToggle').textContent=roster.hidden?'Enter Keeper Mode':'Exit Keeper Mode';
+ if(roster.hidden)return;
+ roster.textContent='Loading crawler roster...';
+ const {data:rows,error}=await api.from('crawlers').select('name,race,class_name,level,floor,hp,max_hp').order('name');
+ if(generation!==overseerGeneration)return;
+ roster.replaceChildren();
+ if(error){roster.textContent=error.message;return;}
+ const heading=document.createElement('h3');heading.textContent='Registered crawlers: '+rows.length;roster.append(heading);
+ for(const c of rows){const p=document.createElement('p');p.textContent=c.name+' | '+c.race+' | '+c.class_name+' | Level '+c.level+' | Floor '+c.floor+' | HP '+c.hp+'/'+c.max_hp;roster.append(p);}
+ };
+}
+
 const el = id => document.getElementById(id);
 const message = msg => { if(el('cloudStatus')) el('cloudStatus').textContent = msg; };
 const safe = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function authView(){
+  setTimeout(overseerView,0);
   if(!el('cloudAuth')) return;
   if(user) {
     el('cloudAuth').innerHTML = '<p class="muted">Signed in: '+safe(user.email)+'</p><div class="line"><button id="uploadBtn">Upload this local character</button><button id="downloadBtn">Load my cloud character</button><button id="logoutBtn">Sign out</button></div><p class="note">Cloud saves happen only when you click Upload. Loading replaces your browser character, so export a local backup first.</p>';
