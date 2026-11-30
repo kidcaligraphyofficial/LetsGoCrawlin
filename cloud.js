@@ -239,7 +239,7 @@ function queueAchievementNotices(uid,awards){
  showAchievementNotice();
 }
 function showAchievementNotice(){
- if(!user||user.id!==noticeOwner||el('systemInterrupt')||!noticeQueue.length)return;
+ if(!user||user.id!==noticeOwner||el('systemInterrupt')||el('questInterrupt')||el('jackpotReveal')||!noticeQueue.length)return;
  const a=noticeQueue.shift(),uid=noticeOwner;
  const dialog=document.createElement('dialog');dialog.id='systemInterrupt';dialog.dataset.award=a.id;
  dialog.setAttribute('aria-labelledby','interruptTitle');
@@ -309,5 +309,23 @@ async function questKeeper(panel,rows){
  panel.querySelector('.quest-refresh').onclick=load;await load();
 }
 let questBusy=false,questFingerprint='';
-async function syncQuests(){if(questBusy)return;if(!user){el('officialQuests')?.remove();questFingerprint='';return;}const uid=user.id;questBusy=true;try{const {data:c,error}=await api.from('crawlers').select('id').eq('owner_id',uid).maybeSingle();if(error||!c||user?.id!==uid)return;const {data,error:err}=await api.from('quest_assignments').select('id,progress,status,quest_templates(title,description,kind,objective,target)').eq('crawler_id',c.id).neq('status','Hidden');if(err||user?.id!==uid)return;const fp=JSON.stringify([uid,data]);if(fp===questFingerprint&&el('officialQuests'))return;questFingerprint=fp;let panel=el('officialQuests');if(!panel){panel=document.createElement('section');panel.id='officialQuests';el('view').after(panel);}panel.innerHTML='<h2 style="color:#43e7c4">Quest journal</h2>'+(['Active','Completed','Failed'].map(status=>'<h3>'+status+'</h3>'+ (data.filter(a=>a.status===status).map(a=>{const q=a.quest_templates;if(!q)return '';return '<div class="item quest-card"><small>'+safe(q.kind)+' QUEST</small><h3>'+safe(q.title)+'</h3><p>'+safe(q.description)+'</p><p>'+safe(q.objective)+' · '+a.progress+' / '+q.target+'</p><progress max="'+q.target+'" value="'+a.progress+'"></progress></div>';}).join('')||'<p class="muted">None</p>')).join(''));}finally{questBusy=false;}}
+async function syncQuests(){if(questBusy)return;if(!user){el('officialQuests')?.remove();questFingerprint='';return;}const uid=user.id;questBusy=true;try{const {data:c,error}=await api.from('crawlers').select('id').eq('owner_id',uid).maybeSingle();if(error||!c||user?.id!==uid)return;const {data,error:err}=await api.from('quest_assignments').select('id,progress,status,quest_templates(title,description,kind,objective,target,loot_template_id)').eq('crawler_id',c.id).neq('status','Hidden');if(err||user?.id!==uid)return;const fp=JSON.stringify([uid,data]);if(fp===questFingerprint&&el('officialQuests'))return;questFingerprint=fp;queueQuestNotices(uid,data);let panel=el('officialQuests');if(!panel){panel=document.createElement('section');panel.id='officialQuests';el('view').after(panel);}panel.innerHTML='<h2 style="color:#43e7c4">Quest journal</h2>'+(['Active','Completed','Failed'].map(status=>'<h3>'+status+'</h3>'+ (data.filter(a=>a.status===status).map(a=>{const q=a.quest_templates;if(!q)return '';return '<div class="item quest-card"><small>'+safe(q.kind)+' QUEST</small><h3>'+safe(q.title)+'</h3><p>'+safe(q.description)+'</p><p>'+safe(q.objective)+' · '+a.progress+' / '+q.target+'</p><progress max="'+q.target+'" value="'+a.progress+'"></progress></div>';}).join('')||'<p class="muted">None</p>')).join(''));}finally{questBusy=false;}}
 setInterval(syncQuests,4000);window.addEventListener('focus',syncQuests);
+
+let questNoticeOwner=null,questSeen=new Set(),questQueue=[],questInitialized=false;
+function queueQuestNotices(uid,data){
+ if(questNoticeOwner!==uid){questNoticeOwner=uid;questQueue=[];el('questInterrupt')?.remove();questInitialized=false;try{const stored=localStorage.getItem('lgc-quest-seen-'+uid);questInitialized=stored!==null;questSeen=new Set(JSON.parse(stored||'[]'));}catch{questSeen=new Set();}}
+ for(const a of data){const key=a.id+':'+a.status;if(!questInitialized){questSeen.add(key);continue;}if(!questSeen.has(key)&&!questQueue.some(x=>x.key===key)&&el('questInterrupt')?.dataset.key!==key)questQueue.push({key,a});}
+ if(!questInitialized){questInitialized=true;saveQuestSeen(uid);}
+ showQuestNotice();
+}
+function saveQuestSeen(uid){try{localStorage.setItem('lgc-quest-seen-'+uid,JSON.stringify([...questSeen]));}catch{}}
+function showQuestNotice(){
+ if(!user||user.id!==questNoticeOwner){questQueue=[];el('questInterrupt')?.remove();questNoticeOwner=null;return;}
+ if(el('systemInterrupt')||el('jackpotReveal')||el('questInterrupt')||!questQueue.length)return;
+ const {key,a}=questQueue.shift(),uid=questNoticeOwner,q=a.quest_templates;if(!q)return;
+ const mode=a.status==='Completed'?['QUEST COMPLETE!','🏆','#fbbf24','You actually did it. Nobody is more surprised than I am.']:a.status==='Failed'?['QUEST FAILED!','☠','#ef4444','I would say I am disappointed, but that would imply I had expectations.']:q.kind==='Hidden'?['HIDDEN QUEST DISCOVERED!','◉','#c084fc','Your questionable curiosity has finally paid off.']:['NEW QUEST!','📜','#43e7c4','The System has graciously provided you with something to do.'];
+ const d=document.createElement('dialog');d.id='questInterrupt';d.dataset.key=key;d.style.setProperty('--quest-color',mode[2]);d.setAttribute('aria-label',mode[0]);d.innerHTML='<div class="interrupt-card"><div class="quest-symbol" aria-hidden="true">'+mode[1]+'</div><p class="interrupt-kicker">INCOMING SYSTEM TRANSMISSION</p><h2>'+mode[0]+'</h2><h3>'+safe(q.title)+'</h3><p>'+safe(q.description)+'</p><p>'+safe(q.objective)+' · '+a.progress+' / '+q.target+'</p><p>'+mode[3]+'</p>'+(a.status==='Completed'&&q.loot_template_id?'<p class="achievement-reward">🎁 Loot box reward delivered to collection</p>':'')+'<button autofocus>ACKNOWLEDGE</button></div>';
+ document.body.append(d);const ack=()=>{questSeen.add(key);saveQuestSeen(uid);d.close();d.remove();showAchievementNotice();showQuestNotice();};d.querySelector('button').onclick=ack;d.addEventListener('cancel',e=>{e.preventDefault();ack();});d.showModal();
+}
+setInterval(()=>{showAchievementNotice();showQuestNotice();},500);
