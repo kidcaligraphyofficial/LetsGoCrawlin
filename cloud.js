@@ -192,7 +192,7 @@ async function achievementKeeper(roster,rows){
 let achievementBusy=false,achievementFingerprint='';
 async function syncAchievements(){
  if(achievementBusy)return;
- if(!user){el('officialAchievements')?.remove();achievementFingerprint='';return;}
+ if(!user){el('officialAchievements')?.remove();achievementFingerprint='';noticeQueue=[];el('systemInterrupt')?.remove();return;}
  const uid=user.id;achievementBusy=true;
  try{
  const {data:character,error}=await api.from('crawlers').select('id').eq('owner_id',uid).maybeSingle();
@@ -201,9 +201,33 @@ async function syncAchievements(){
  if(err||user?.id!==uid)return;
  const fingerprint=JSON.stringify([uid,data]);if(fingerprint===achievementFingerprint&&el('officialAchievements'))return;
  achievementFingerprint=fingerprint;
+ queueAchievementNotices(uid,data);
  let panel=el('officialAchievements');if(!panel){panel=document.createElement('section');panel.id='officialAchievements';el('view').after(panel);}
  panel.innerHTML='<h2 style="color:#fbbf24">Official achievements</h2><p class="note">Keeper awarded · '+data.length+' unlocked</p>'+data.map(a=>'<div class="item"><strong style="color:#fbbf24">★ '+safe(a.achievement_templates?.name)+'</strong><p>'+safe(a.achievement_templates?.description)+'</p><small>'+safe(new Date(a.awarded_at).toLocaleString())+'</small></div>').join('')+(data.length?'':'<p>No official achievements yet.</p>');
  }finally{achievementBusy=false;}
 }
 setInterval(syncAchievements,4000);
 window.addEventListener('focus',syncAchievements);
+
+let noticeQueue=[], noticeOwner=null, noticeSeen=new Set();
+function queueAchievementNotices(uid,awards){
+ if(noticeOwner!==uid){
+  noticeOwner=uid;noticeQueue=[];el('systemInterrupt')?.remove();
+  try{noticeSeen=new Set(JSON.parse(localStorage.getItem('lgc-achievement-seen-'+uid)||'[]'));}catch{noticeSeen=new Set();}
+ }
+ const active=el('systemInterrupt')?.dataset.award;
+ for(const a of [...awards].reverse())if(!noticeSeen.has(a.id)&&a.id!==active&&!noticeQueue.some(x=>x.id===a.id))noticeQueue.push(a);
+ showAchievementNotice();
+}
+function showAchievementNotice(){
+ if(!user||user.id!==noticeOwner||el('systemInterrupt')||!noticeQueue.length)return;
+ const a=noticeQueue.shift(),uid=noticeOwner;
+ const dialog=document.createElement('dialog');dialog.id='systemInterrupt';dialog.dataset.award=a.id;
+ dialog.setAttribute('aria-labelledby','interruptTitle');
+ dialog.innerHTML='<div class="interrupt-card"><div class="interrupt-trophy" aria-hidden="true">🏆</div><p class="interrupt-kicker">INCOMING SYSTEM TRANSMISSION</p><h2 id="interruptTitle">NEW ACHIEVEMENT!</h2><h3>'+safe(a.achievement_templates?.name)+'</h3><p class="interrupt-description">'+safe(a.achievement_templates?.description)+'</p><p class="interrupt-added">ACHIEVEMENT ADDED TO COLLECTION</p><p class="interrupt-kicker">'+(noticeQueue.length?noticeQueue.length+' more queued':'')+'</p><button autofocus>ACKNOWLEDGE</button></div>';
+ document.body.append(dialog);
+ const acknowledge=()=>{noticeSeen.add(a.id);try{localStorage.setItem('lgc-achievement-seen-'+uid,JSON.stringify([...noticeSeen]));}catch{}dialog.close();dialog.remove();showAchievementNotice();};
+ dialog.querySelector('button').onclick=acknowledge;
+ dialog.addEventListener('cancel',e=>{e.preventDefault();acknowledge();});
+ dialog.showModal();
+}
