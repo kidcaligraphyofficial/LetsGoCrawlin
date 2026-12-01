@@ -55,7 +55,7 @@ async function overseerView(){
  const entry=document.createElement('details');entry.className='keeper-crawler';entry.name='keeper-crawler-roster';
  const summary=document.createElement('summary');
  summary.innerHTML='<span class="crawler-summary-name">'+safe(c.name)+'</span><span class="crawler-summary-meta">'+safe(c.race)+' · Level '+safe(v.level)+' · Floor '+safe(v.floor)+' · '+(o?.approved?'✓ Approved':'Pending approval')+'</span>';
- entry.append(summary,card);sections.crawlers.append(entry);
+ entry.append(summary,card);authorityInventory(entry,c);sections.crawlers.append(entry);
  entry.addEventListener('toggle',()=>{if(entry.open)for(const other of sections.crawlers.querySelectorAll('details.keeper-crawler'))if(other!==entry)other.open=false;});
  card.onsubmit=async e=>{
  e.preventDefault();if(generation!==overseerGeneration||!user)return;
@@ -78,7 +78,7 @@ async function overseerView(){
  await broadcastKeeper(sections.broadcast,rows);
  soundboardKeeper(sections.soundboard,rows);
  studioKeeper(sections.studio,rows); combatKeeper(sections.combat,rows);quickKeeper(sections.quickdraw,rows);skillKeeper(sections.skills,rows);
- const log=document.createElement('button');log.textContent='View activity log';sections.activity.append(log);
+ authorityAudit(sections.activity);const log=document.createElement('button');log.textContent='View activity log';sections.activity.append(log);
  const output=document.createElement('div');sections.activity.append(output);
  log.onclick=async()=>{const {data,error}=await api.from('keeper_activity').select('changed_at,crawler_id,actor,before_state,after_state').order('id',{ascending:false}).limit(30);output.textContent=error?error.message:'';for(const entry of data||[]){const p=document.createElement('pre');p.style.whiteSpace='pre-wrap';p.textContent=entry.changed_at+' | '+(rows.find(x=>x.id===entry.crawler_id)?.name||entry.crawler_id)+' | '+entry.actor+'\n'+JSON.stringify(entry.before_state)+' → '+JSON.stringify(entry.after_state);output.append(p);}};
 
@@ -519,3 +519,15 @@ function authorityEditor(panel,item,table,reload){
  form.onsubmit=async e=>{e.preventDefault();if(!confirm('Apply changes to '+item.name+'? All awarded copies use this template.'))return;const patch={};for(const key of fields)patch[key]=typeof item[key]==='number'?Number(inputs[key].value):inputs[key].value;b.disabled=true;try{const {data,error}=await api.from(table).update(patch).eq('id',item.id).select('id').single();if(error)throw error;status.textContent='Saved.';await reload();}catch(e){status.textContent=e.message;}finally{b.disabled=false;}};
  panel.append(form);
 }
+
+function authorityInventory(entry,c){
+ const panel=document.createElement('details');const heading=document.createElement('summary');heading.textContent='Manage Inventory & Skills';panel.append(heading);const body=document.createElement('div');panel.append(body);entry.append(panel);
+ async function load(){body.textContent='Loading…';const tables=[['arsenal_owned','arsenal_items','Equipment'],['quick_owned','quick_items','Usable items'],['skill_owned','skill_templates','Skills']];
+ body.replaceChildren();for(const [table,join,label] of tables){const h=document.createElement('h3');h.textContent=label;body.append(h);const {data,error}=await api.from(table).select('*, '+join+'(*)').eq('crawler_id',c.id);if(error){body.append(document.createTextNode(error.message));continue;}if(!data.length)body.append(document.createTextNode('None'));
+ for(const item of data){const d=document.createElement('div');d.className='overseer-crawler-form';const title=document.createElement('p');title.textContent=(item[join]?.name||'Unknown')+(item.remaining!=null?' · Remaining: '+item.remaining:'')+(item.equipped?' · Equipped':'');d.append(title);const status=document.createElement('p');
+ function action(label,act,quantity){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{const n=quantity?Number(quantity.value):null;if(quantity&&(!quantity.value||!Number.isInteger(n)||n<0||n>1000000)){status.textContent='Enter a valid quantity.';return;}if(!confirm(label+' for '+c.name+'?'))return;b.disabled=true;const {error}=await api.rpc('keeper_adjust_reward',{p_table:table,p_id:item.id,p_action:act,p_quantity:n});if(error){status.textContent=error.message;b.disabled=false;}else await load();};d.append(b);}
+ if(table==='quick_owned'){const q=document.createElement('input');q.type='number';q.min=0;q.max=1000000;q.value=item.remaining??0;q.setAttribute('aria-label','New remaining quantity');d.append(q);action('Set remaining quantity','replenish',q);}
+ if(table==='skill_owned'){action('Recharge skill','recharge');action('Reset cooldown','cooldown');}d.append(status);body.append(d);}}
+ }panel.addEventListener('toggle',()=>{if(panel.open)load();});
+}
+function authorityAudit(panel){const b=document.createElement('button');b.type='button';b.textContent='View administrative audit';const out=document.createElement('div');panel.append(b,out);b.onclick=async()=>{out.textContent='Loading…';const {data,error}=await api.from('keeper_admin_audit').select('*').order('changed_at',{ascending:false}).limit(100);out.replaceChildren();if(error){out.textContent=error.message;return;}for(const a of data){const d=document.createElement('details');const s=document.createElement('summary');s.textContent=new Date(a.changed_at).toLocaleString()+' · '+a.target_table+' · '+(a.after_state?.name||a.before_state?.name||a.target_id);const pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';pre.style.overflowWrap='anywhere';pre.textContent='Keeper: '+a.actor+'\nBefore: '+JSON.stringify(a.before_state,null,2)+'\nAfter: '+JSON.stringify(a.after_state,null,2);d.append(s,pre);out.append(d);}if(!data.length)out.textContent='No administrative changes yet.';};}
