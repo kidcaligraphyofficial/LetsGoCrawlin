@@ -186,7 +186,7 @@ async function syncArsenal(){
  try{
  const {data:character,error}=await api.from('crawlers').select('id,official_crawlers(*)').eq('owner_id',uid).maybeSingle();
  if(error||user?.id!==uid||!character)return;
- const {data:owned,error:err}=await api.from('arsenal_owned').select('id,slot,equipped,arsenal_items(*)').eq('crawler_id',character.id).order('id');
+ const {data:owned,error:err}=await api.from('arsenal_owned').select('id,slot,equipped,arsenal_items(*)').eq('revoked',false).eq('crawler_id',character.id).order('id');
  if(err||user?.id!==uid)return;
  const official=Array.isArray(character.official_crawlers)?character.official_crawlers[0]:character.official_crawlers;
  const fingerprint=JSON.stringify([uid,official,owned]);
@@ -526,6 +526,7 @@ function authorityInventory(entry,c){
  body.replaceChildren();for(const [table,join,label] of tables){const h=document.createElement('h3');h.textContent=label;body.append(h);const {data,error}=await api.from(table).select('*, '+join+'(*)').eq('crawler_id',c.id);if(error){body.append(document.createTextNode(error.message));continue;}if(!data.length)body.append(document.createTextNode('None'));
  for(const item of data){const d=document.createElement('div');d.className='overseer-crawler-form';const title=document.createElement('p');title.textContent=(item[join]?.name||'Unknown')+(item.remaining!=null?' · Remaining: '+item.remaining:'')+(item.equipped?' · Equipped':'');d.append(title);const status=document.createElement('p');
  function action(label,act,quantity){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{const n=quantity?Number(quantity.value):null;if(quantity&&(!quantity.value||!Number.isInteger(n)||n<0||n>1000000)){status.textContent='Enter a valid quantity.';return;}if(!confirm(label+' for '+c.name+'?'))return;b.disabled=true;const {error}=await api.rpc('keeper_adjust_reward',{p_table:table,p_id:item.id,p_action:act,p_quantity:n});if(error){status.textContent=error.message;b.disabled=false;}else await load();};d.append(b);}
+ if(table==='arsenal_owned'){title.textContent+=(item.revoked?' · REVOKED':' · Active');const b=document.createElement('button');b.type='button';b.textContent=item.revoked?'Restore equipment':'Revoke equipment';b.onclick=async()=>{if(!confirm(b.textContent+' for '+c.name+'?'))return;b.disabled=true;const {error}=await api.rpc('keeper_revoke_equipment',{p_id:item.id,p_revoked:!item.revoked});if(error){status.textContent=error.message;b.disabled=false;}else await load();};d.append(b);}
  if(table==='quick_owned'){const q=document.createElement('input');q.type='number';q.min=0;q.max=1000000;q.value=item.remaining??0;q.setAttribute('aria-label','New remaining quantity');d.append(q);action('Set remaining quantity','replenish',q);}
  if(table==='skill_owned'){action('Recharge skill','recharge');action('Reset cooldown','cooldown');}d.append(status);body.append(d);}}
  }panel.addEventListener('toggle',()=>{if(panel.open)load();});
