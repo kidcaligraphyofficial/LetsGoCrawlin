@@ -26,20 +26,22 @@ async function overseerView(){
  if(generation!==overseerGeneration)return;
  roster.replaceChildren();
  if(error){roster.textContent=error.message;return;}
- const tabs=document.createElement('div');tabs.className='keeper-tabs';tabs.setAttribute('aria-label','Keeper sections');roster.append(tabs);
+ const tabs=document.createElement('div');tabs.className='keeper-tabs';tabs.setAttribute('aria-label','Keeper sections');roster.append(tabs);const workspace=document.createElement('div');workspace.className='overseer-workspace';roster.append(workspace);
  const sections={};
- for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['soundboard','Soundboard'],['studio','Voice Library'],['combat','Combat'],['quickdraw','Usable items'],['skills','Skills'],['activity','Activity log']]){
+ for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['soundboard','Soundboard'],['studio','Voice Library'],['combat','Combat'],['quickdraw','Usable items'],['skills','Skills'],['catalog','Catalog browser'],['activity','Activity log']]){
  const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.section=key;tabs.append(b);
- const section=document.createElement('div');section.className='keeper-section';section.hidden=true;roster.append(section);sections[key]=section;
+ const section=document.createElement('div');section.className='keeper-section';section.hidden=true;workspace.append(section);sections[key]=section;
  b.onclick=()=>{for(const [k,p] of Object.entries(sections))p.hidden=k!==key;for(const t of tabs.querySelectorAll('button'))t.setAttribute('aria-pressed',String(t===b));};
  }
  tabs.querySelector('button').click();
+ const search=document.createElement('input');search.placeholder='Search crawlers…';search.setAttribute('aria-label','Search crawlers');sections.crawlers.append(search);search.oninput=()=>{for(const e of sections.crawlers.querySelectorAll('.keeper-crawler'))e.hidden=!e.querySelector('summary').textContent.toLowerCase().includes(search.value.toLowerCase());};
+ overseerCatalog(sections.catalog);
  
  const heading=document.createElement('h3');heading.textContent='Registered crawlers: '+rows.length;sections.crawlers.append(heading);
  for(const c of rows){
  const o=Array.isArray(c.official_crawlers)?c.official_crawlers[0]:c.official_crawlers;
  const v=o||c;
- const card=document.createElement('form');card.style.cssText='border:1px solid #35505e;padding:14px;margin:12px 0;border-radius:8px';
+ const card=document.createElement('form');card.className='overseer-crawler-form';card.style.cssText='border:1px solid #35505e;padding:14px;margin:12px 0;border-radius:8px';
  card.innerHTML='<h3>'+safe(c.name)+'</h3><p>'+safe(c.race)+' | '+(o?.approved?'Stats approved':'Stats pending')+'</p>';
  const fields=[['class_name','Class'],['level','Level'],['floor','Floor'],['hp','HP'],['max_hp','Max HP']];
  const stats=['Strength','Dexterity','Constitution','Intelligence','Charisma'];
@@ -495,3 +497,11 @@ portraitInput.onchange=async()=>{const file=portraitInput.files[0],uid=user?.id;
 identity.querySelector('.portrait-remove').onclick=async()=>{const uid=user?.id;if(!uid||!confirm('Remove your cloud portrait?'))return;const {error}=await api.storage.from('crawler-portraits').remove([uid+'/portrait.webp']);if(user?.id!==uid)return;if(error){portraitStatus.textContent=error.message;return;}if(portraitUrl)URL.revokeObjectURL(portraitUrl);portraitUrl=null;paintPortrait();portraitStatus.textContent='Portrait removed.';};
 window.refreshPortraitGear=()=>{const owned=window.reforgeGear||[];for(const [selector,slots] of [['.gear-left',arsenalSlots.slice(0,5)],['.gear-right',arsenalSlots.slice(5)]]){const root=identity.querySelector(selector);root.replaceChildren();for(const slot of slots){const item=owned.find(x=>x.equipped&&x.slot===slot)?.arsenal_items,b=document.createElement('button');b.type='button';b.className='identity-slot rarity-'+(item?.rarity||'Common');b.dataset.rarity=item?.rarity||'Empty';b.innerHTML='<small>'+safe(slot)+'</small><strong>'+safe(item?.name||'Empty')+'</strong>';b.onclick=()=>{identity.querySelector('.gear-detail').textContent=item?[item.name,item.rarity,item.description,...['strength','dexterity','constitution','intelligence','charisma'].filter(k=>Number(item[k])).map(k=>k+' '+(item[k]>0?'+':'')+item[k])].filter(Boolean).join(' · '):slot+' is empty.';};root.append(b);}}};
 window.refreshPortraitGear();paintPortrait();loadPortrait().catch(()=>{});setInterval(()=>loadPortrait().catch(()=>{}),4000);window.addEventListener('focus',()=>loadPortrait(true).catch(()=>{}));
+
+function overseerCatalog(panel){
+ panel.innerHTML='<h2>Catalog browser</h2><label>Catalog<select><option value="arsenal_items">Equipment</option><option value="quick_items">Usable items</option><option value="skill_templates">Skills</option><option value="achievement_templates">Achievements</option></select></label><label>Search<input type="search" placeholder="Search names, descriptions, rarity…"></label><button type="button">Refresh catalog</button><p role="status"></p><div class="overseer-catalog"></div>';
+ const select=panel.querySelector('select'),search=panel.querySelector('input'),status=panel.querySelector('[role=status]'),list=panel.querySelector('.overseer-catalog');let records=[],generation=0;
+ function paint(){const q=search.value.trim().toLowerCase();list.replaceChildren();for(const item of records.filter(x=>[x.name,x.description,x.rarity,x.kind,x.slot].join(' ').toLowerCase().includes(q))){const d=document.createElement('details');const s=document.createElement('summary');s.textContent=item.name+' · '+[item.rarity,item.kind,item.slot].filter(Boolean).join(' · ');const p=document.createElement('p');p.textContent=item.description||'No description';d.append(s,p);for(const key of ['heal','charges','cooldown','stat','required_level','strength','dexterity','constitution','intelligence','charisma'])if(item[key]!=null){const line=document.createElement('small');line.textContent=key+': '+item[key];d.append(line);}list.append(d);}status.textContent=list.children.length+' of '+records.length+' entries';}
+ async function load(){const g=++generation;status.textContent='Loading…';const {data,error}=await api.from(select.value).select('*').order('name').limit(1000);if(g!==generation)return;if(error){records=[];list.replaceChildren();status.textContent=error.message;return;}records=data||[];paint();}
+ select.onchange=load;search.oninput=paint;panel.querySelector('button').onclick=load;load();
+}
