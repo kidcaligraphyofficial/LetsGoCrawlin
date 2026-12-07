@@ -28,7 +28,7 @@ async function overseerView(){
  if(error){roster.textContent=error.message;return;}
  const tabs=document.createElement('div');tabs.className='keeper-tabs';tabs.setAttribute('aria-label','Keeper sections');roster.append(tabs);const workspace=document.createElement('div');workspace.className='overseer-workspace';roster.append(workspace);
  const sections={};
- for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['whisper','Whisper'],['soundboard','Soundboard'],['studio','Voice Library'],['combat','Combat'],['quickdraw','Usable items'],['skills','Skills'],['catalog','Catalog browser'],['activity','Activity log']]){
+ for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['whisper','Whisper'],['npc','NPC contacts'],['soundboard','Soundboard'],['studio','Voice Library'],['combat','Combat'],['quickdraw','Usable items'],['skills','Skills'],['catalog','Catalog browser'],['activity','Activity log']]){
  const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.section=key;tabs.append(b);
  const section=document.createElement('div');section.className='keeper-section';section.hidden=true;workspace.append(section);sections[key]=section;
  b.onclick=()=>{for(const [k,p] of Object.entries(sections))p.hidden=k!==key;for(const t of tabs.querySelectorAll('button'))t.setAttribute('aria-pressed',String(t===b));};
@@ -75,7 +75,7 @@ async function overseerView(){
  await jackpotKeeper(sections.jackpot,rows);
  await questKeeper(sections.quests,rows);
  await descentKeeper(sections.descent,rows);
- await broadcastKeeper(sections.broadcast,rows);whisperKeeper(sections.whisper);
+ await broadcastKeeper(sections.broadcast,rows);whisperKeeper(sections.whisper);npcKeeper(sections.npc,rows);
  soundboardKeeper(sections.soundboard,rows);
  studioKeeper(sections.studio,rows); combatKeeper(sections.combat,rows);quickKeeper(sections.quickdraw,rows);skillKeeper(sections.skills,rows);
  authorityAudit(sections.activity);const log=document.createElement('button');log.textContent='View activity log';sections.activity.append(log);
@@ -608,3 +608,35 @@ async function whisperSync(){
  }finally{whisperBusy=false;}
 }
 setInterval(()=>whisperSync().catch(console.error),4000);
+
+function npcChat(panel,getPair,keeper){
+ const history=document.createElement('div');history.style.cssText='max-height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';const form=document.createElement('form');form.innerHTML='<textarea required maxlength="2000" placeholder="Message…"></textarea><button>Send</button>';const status=document.createElement('p');panel.append(history,form,status);
+ let busy=false,key='';
+ async function refresh(){if(!panel.isConnected||busy)return;busy=true;try{const pair=getPair();if(!pair){history.textContent='Select a contact';form.hidden=true;key='';return;}form.hidden=!keeper&&!pair.can_send;const {data,error}=await api.from('npc_messages').select('*').eq('npc_id',pair.npc_id).eq('crawler_id',pair.crawler_id).order('sent_at',{ascending:false}).limit(100);const now=getPair();if(!now||now.npc_id!==pair.npc_id||now.crawler_id!==pair.crawler_id)return;if(error){history.textContent=error.message;return;}const next=JSON.stringify([pair.npc_id,pair.crawler_id,data]);if(next!==key){key=next;history.replaceChildren();for(const m of data.reverse()){const p=document.createElement('p');p.textContent=(m.from_npc?pair.name:'Crawler')+' · '+new Date(m.sent_at).toLocaleString()+'\n'+m.body;history.append(p);}history.scrollTop=history.scrollHeight;}}finally{busy=false;}}
+ form.onsubmit=async e=>{e.preventDefault();const pair=getPair();if(!pair)return;const input=form.querySelector('textarea'),button=form.querySelector('button');button.disabled=true;const {error}=await api.rpc('npc_send',{p_npc:pair.npc_id,p_crawler:pair.crawler_id,p_body:input.value,p_from_npc:keeper});status.textContent=error?error.message:'Sent';if(!error)input.value='';button.disabled=false;refresh();};
+ const timer=setInterval(()=>{if(!panel.isConnected){clearInterval(timer);return;}refresh().catch(console.error);},4000);refresh();return refresh;
+}
+function npcKeeper(panel,rows){
+ panel.innerHTML='<h2>NPC Contact Manager</h2><form><label>Name<input name="name" required maxlength="120"></label><label>Description<textarea name="description"></textarea></label><button>Create NPC</button></form><label>NPC<select></select></label><h3>Grant contact to selected crawlers</h3><div data-roster></div><button data-all>Select all</button><label><input type="checkbox" data-send checked>Allow crawler messages</label><button data-grant>Grant / restore selected</button><button data-revoke>Revoke selected</button><p role="status"></p><div data-access></div><h3>Roleplay conversation</h3><select data-chat></select><div data-thread></div>';
+ const sel=panel.querySelector('select'),chat=panel.querySelector('[data-chat]'),status=panel.querySelector('[role=status]'),roster=panel.querySelector('[data-roster]');let npcs=[],access=[];
+ for(const c of rows){const l=document.createElement('label'),i=document.createElement('input');i.type='checkbox';i.value=c.id;l.append(i,' '+c.name);roster.append(l);}
+ panel.querySelector('[data-all]').onclick=()=>{for(const i of roster.querySelectorAll('input'))i.checked=true;};
+ async function load(){const {data,error}=await api.from('npc_contacts').select('*').order('name');if(error){status.textContent=error.message;return;}npcs=data;const old=sel.value;sel.replaceChildren(new Option('Choose NPC',''));for(const n of data)sel.add(new Option(n.name,n.id));sel.value=old;await links();}
+ async function links(){const old=chat.value;chat.replaceChildren(new Option('Choose crawler',''));const out=panel.querySelector('[data-access]');out.replaceChildren();access=[];if(!sel.value)return;const {data,error}=await api.from('npc_access').select('*').eq('npc_id',sel.value);if(error){status.textContent=error.message;return;}access=data;for(const a of data){const name=rows.find(c=>c.id===a.crawler_id)?.name||a.crawler_id;const p=document.createElement('p');p.textContent=name+' · '+(a.active?(a.can_send?'Two-way':'Receive only'):'Revoked');out.append(p);if(a.active)chat.add(new Option(name,a.crawler_id));}chat.value=old;refresh();}
+ const refresh=npcChat(panel.querySelector('[data-thread]'),()=>sel.value&&chat.value?{npc_id:sel.value,crawler_id:chat.value,name:npcs.find(n=>n.id===sel.value)?.name}:null,true);
+ sel.onchange=links;chat.onchange=refresh;
+ panel.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const {error}=await api.from('npc_contacts').insert({name:String(f.get('name')).trim(),description:String(f.get('description'))});status.textContent=error?error.message:'NPC created';if(!error){e.target.reset();load();}};
+ async function grant(active){if(!sel.value)return;const ids=[...roster.querySelectorAll('input:checked')].map(i=>i.value);if(!ids.length)return;const can_send=panel.querySelector('[data-send]').checked;for(const id of ids){const existing=access.some(a=>a.crawler_id===id);if(!active&&!existing)continue;const q=existing?api.from('npc_access').update({active,can_send}).eq('npc_id',sel.value).eq('crawler_id',id):api.from('npc_access').insert({npc_id:sel.value,crawler_id:id,active,can_send});const {error}=await q;if(error){status.textContent=error.message;await links();return;}}status.textContent='Contact access updated';links();}
+ panel.querySelector('[data-grant]').onclick=()=>grant(true);panel.querySelector('[data-revoke]').onclick=()=>grant(false);load();
+}
+let npcUid=null,npcBusy=false;
+async function npcPlayerSync(){
+ if(npcBusy)return;npcBusy=true;try{
+ const uid=user?.id;let panel=document.getElementById('npcPlayer');if(uid!==npcUid){panel?.remove();panel=null;npcUid=uid;}if(!uid)return;
+ const {data:own,error}=await api.from('crawlers').select('id').eq('owner_id',uid).maybeSingle();if(error||!own||user?.id!==uid)return;
+ const result=await api.from('npc_access').select('npc_id,crawler_id,can_send,npc_contacts(name,description)').eq('crawler_id',own.id).eq('active',true);if(result.error||user?.id!==uid)return;
+ if(!panel){panel=document.createElement('section');panel.id='npcPlayer';panel.innerHTML='<h2>NPC CONTACTS</h2><p>NPC conversations are operated and visible to Keepers.</p><select></select><p data-description></p><div data-thread></div>';document.getElementById('workspace').append(panel);panel.contacts=[];const sel=panel.querySelector('select');const refresh=npcChat(panel.querySelector('[data-thread]'),()=>{const a=panel.contacts.find(x=>x.npc_id===sel.value);return a?{...a,name:a.npc_contacts.name}:null;},false);sel.onchange=()=>{panel.querySelector('[data-description]').textContent=panel.contacts.find(x=>x.npc_id===sel.value)?.npc_contacts?.description||'';refresh();};}
+ const sel=panel.querySelector('select'),old=sel.value;const data=result.data;const fingerprint=JSON.stringify(data);if(panel.dataset.fingerprint!==fingerprint){panel.contacts=data;sel.replaceChildren(new Option('Choose NPC',''));for(const a of data)sel.add(new Option(a.npc_contacts.name,a.npc_id));sel.value=old;panel.dataset.fingerprint=fingerprint;sel.onchange();}
+ }finally{npcBusy=false;}
+}
+setInterval(()=>npcPlayerSync().catch(console.error),4000);
