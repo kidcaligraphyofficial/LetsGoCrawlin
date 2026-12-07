@@ -28,7 +28,7 @@ async function overseerView(){
  if(error){roster.textContent=error.message;return;}
  const tabs=document.createElement('div');tabs.className='keeper-tabs';tabs.setAttribute('aria-label','Keeper sections');roster.append(tabs);const workspace=document.createElement('div');workspace.className='overseer-workspace';roster.append(workspace);
  const sections={};
- for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['whisper','Whisper'],['npc','NPC contacts'],['soundboard','Soundboard'],['studio','Voice Library'],['combat','Combat'],['quickdraw','Usable items'],['skills','Skills'],['catalog','Catalog browser'],['activity','Activity log']]){
+ for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['whisper','Whisper'],['npc','NPC contacts'],['flatline','Flatline'],['soundboard','Soundboard'],['studio','Voice Library'],['combat','Combat'],['quickdraw','Usable items'],['skills','Skills'],['catalog','Catalog browser'],['activity','Activity log']]){
  const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.section=key;tabs.append(b);
  const section=document.createElement('div');section.className='keeper-section';section.hidden=true;workspace.append(section);sections[key]=section;
  b.onclick=()=>{for(const [k,p] of Object.entries(sections))p.hidden=k!==key;for(const t of tabs.querySelectorAll('button'))t.setAttribute('aria-pressed',String(t===b));};
@@ -75,7 +75,7 @@ async function overseerView(){
  await jackpotKeeper(sections.jackpot,rows);
  await questKeeper(sections.quests,rows);
  await descentKeeper(sections.descent,rows);
- await broadcastKeeper(sections.broadcast,rows);whisperKeeper(sections.whisper);npcKeeper(sections.npc,rows);
+ await broadcastKeeper(sections.broadcast,rows);whisperKeeper(sections.whisper);npcKeeper(sections.npc,rows);flatlineKeeper(sections.flatline,rows);
  soundboardKeeper(sections.soundboard,rows);
  studioKeeper(sections.studio,rows); combatKeeper(sections.combat,rows);quickKeeper(sections.quickdraw,rows);skillKeeper(sections.skills,rows);
  authorityAudit(sections.activity);const log=document.createElement('button');log.textContent='View activity log';sections.activity.append(log);
@@ -640,3 +640,19 @@ async function npcPlayerSync(){
  }finally{npcBusy=false;}
 }
 setInterval(()=>npcPlayerSync().catch(console.error),4000);
+
+function flatlineKeeper(panel,rows){
+ panel.innerHTML='<h2>PROJECT FLATLINE</h2><p>Official mortality is independent of combat HP. History is preserved.</p><label>Contact type<select data-kind><option value="npc">NPC</option><option value="crawler">Crawler</option></select></label><label>Character<select data-target></select></label><label>Life status<select data-life><option value="alive">Alive</option><option value="missing">Missing</option><option value="deceased">Deceased</option><option value="resurrected">Resurrected</option></select></label><label>Automated System response<textarea maxlength="2000" data-response></textarea></label><label><input type="checkbox" data-reveal>Reveal status before attempted contact</label><button data-save>Confirm life status</button><h3>Send official death announcement</h3><div data-recipients></div><button data-all>Select all</button><button data-announce>Send System announcement</button><p role="status"></p>';
+ const q=s=>panel.querySelector(s),kind=q('[data-kind]'),target=q('[data-target]'),life=q('[data-life]'),response=q('[data-response]'),reveal=q('[data-reveal]'),status=q('[role=status]');const defaultResponse='The individual you are attempting to contact is deceased. This communication channel is no longer operational. Thank you for participating in the crawl.';
+ for(const c of rows){const l=document.createElement('label'),i=document.createElement('input');i.type='checkbox';i.value=c.id;l.append(i,' '+c.name);q('[data-recipients]').append(l);}
+ q('[data-all]').onclick=()=>{for(const i of q('[data-recipients]').querySelectorAll('input'))i.checked=true;};
+ async function load(){const type=kind.value;const result=type==='npc'?await api.from('npc_contacts').select('id,name').order('name'):{data:rows};if(kind.value!==type)return;if(result.error){status.textContent=result.error.message;return;}target.replaceChildren(new Option('Choose character',''));for(const x of result.data)target.add(new Option(x.name,x.id));}
+ async function current(){if(!target.value)return;const id=target.value,type=kind.value;const {data,error}=await api.rpc('flatline_action',{p_action:'get',p_kind:type,p_target:id});if(id!==target.value||type!==kind.value)return;if(error){status.textContent=error.message;return;}life.value=data.status;response.value=data.response||defaultResponse;reveal.checked=!!data.reveal;}
+ kind.onchange=load;target.onchange=current;response.value=defaultResponse;
+ q('[data-save]').onclick=async()=>{if(!target.value||!response.value.trim())return;if(!confirm('Confirm '+life.value+' status for '+target.selectedOptions[0].text+'?'))return;const {error}=await api.rpc('flatline_action',{p_action:'set',p_kind:kind.value,p_target:target.value,p_status:life.value,p_response:response.value.trim(),p_reveal:reveal.checked});status.textContent=error?error.message:'Official status saved.';};
+ q('[data-announce]').onclick=async()=>{if(!target.value)return;const {data,error}=await api.rpc('flatline_action',{p_action:'get',p_kind:kind.value,p_target:target.value});if(error||data.status!=='deceased'){status.textContent=error?error.message:'Confirm deceased status first.';return;}const ids=[...q('[data-recipients]').querySelectorAll('input:checked')].map(i=>i.value);if(!ids.length)return;const name=target.selectedOptions[0].text;if(!confirm('Announce death of '+name+' to '+ids.length+' crawlers?'))return;const batch=crypto.randomUUID();const result=await api.from('system_transmissions').insert(ids.map(id=>({crawler_id:id,batch_id:batch,title:'DECEASED: '+name.slice(0,100),body:data.response,severity:'Normal'})));status.textContent=result.error?result.error.message:'Death announcement transmitted.';};load();
+}
+async function flatlineNotice(panel,kind,id){
+ let notice=panel.querySelector('[data-flatline]');if(!notice){notice=document.createElement('p');notice.dataset.flatline='';notice.style.color='#f87171';panel.prepend(notice);}if(!id){notice.textContent='';return;}const {data,error}=await api.rpc('flatline_action',{p_action:'get',p_kind:kind,p_target:id});if(!panel.isConnected||panel.querySelector('select')?.value!==id)return;notice.textContent=!error&&['missing','deceased'].includes(data.status)?data.status.toUpperCase()+' — '+(data.response||'Contact unavailable'):'';
+}
+setInterval(()=>{for(const [id,kind] of [['whisperPlayer','crawler'],['npcPlayer','npc']]){const panel=document.getElementById(id);if(panel&&user&&document.body.dataset.playerTab==='Comms')flatlineNotice(panel,kind,panel.querySelector('select')?.value).catch(console.error);}},4000);
