@@ -28,7 +28,7 @@ async function overseerView(){
  if(error){roster.textContent=error.message;return;}
  const tabs=document.createElement('div');tabs.className='keeper-tabs';tabs.setAttribute('aria-label','Keeper sections');roster.append(tabs);const workspace=document.createElement('div');workspace.className='overseer-workspace';roster.append(workspace);
  const sections={};
- for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['soundboard','Soundboard'],['studio','Voice Library'],['combat','Combat'],['quickdraw','Usable items'],['skills','Skills'],['catalog','Catalog browser'],['activity','Activity log']]){
+ for(const [key,label] of [['crawlers','Crawlers'],['arsenal','Arsenal'],['achievements','Achievements'],['jackpot','Loot boxes'],['quests','Quests'],['descent','Dungeon'],['broadcast','Broadcast'],['whisper','Whisper'],['soundboard','Soundboard'],['studio','Voice Library'],['combat','Combat'],['quickdraw','Usable items'],['skills','Skills'],['catalog','Catalog browser'],['activity','Activity log']]){
  const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset.section=key;tabs.append(b);
  const section=document.createElement('div');section.className='keeper-section';section.hidden=true;workspace.append(section);sections[key]=section;
  b.onclick=()=>{for(const [k,p] of Object.entries(sections))p.hidden=k!==key;for(const t of tabs.querySelectorAll('button'))t.setAttribute('aria-pressed',String(t===b));};
@@ -75,7 +75,7 @@ async function overseerView(){
  await jackpotKeeper(sections.jackpot,rows);
  await questKeeper(sections.quests,rows);
  await descentKeeper(sections.descent,rows);
- await broadcastKeeper(sections.broadcast,rows);
+ await broadcastKeeper(sections.broadcast,rows);whisperKeeper(sections.whisper);
  soundboardKeeper(sections.soundboard,rows);
  studioKeeper(sections.studio,rows); combatKeeper(sections.combat,rows);quickKeeper(sections.quickdraw,rows);skillKeeper(sections.skills,rows);
  authorityAudit(sections.activity);const log=document.createElement('button');log.textContent='View activity log';sections.activity.append(log);
@@ -569,3 +569,42 @@ function unboundEditor(panel,item,table){
  }
  }
 }
+
+const whisperRpc=(action,args={})=>api.rpc('whisper_action',{p_action:action,...args});
+function whisperKeeper(panel){
+ panel.innerHTML='<h2>Project Whisper</h2><p>Monitoring applies only to messages sent in monitored mode. Players must acknowledge each change.</p><select><option value="private">Private</option><option value="monitored">Monitored</option><option value="disabled">Blackout</option></select><button>Apply privacy mode</button><p role="status"></p><button>Review monitored messages</button><div></div>';
+ const sel=panel.querySelector('select'),[save,review]=panel.querySelectorAll('button'),status=panel.querySelector('[role=status]'),out=panel.querySelector('div');
+ api.from('whisper_policy').select('*').single().then(({data})=>{if(data)sel.value=data.mode;});
+ save.onclick=async()=>{if(!confirm('Change campaign communications privacy?'))return;const {error}=await whisperRpc('mode',{p_body:sel.value});status.textContent=error?error.message:'Privacy updated.';};
+ review.onclick=async()=>{const {data,error}=await api.from('whisper_messages').select('*').eq('monitored',true).order('sent_at',{ascending:false}).limit(100);out.replaceChildren();if(error){out.textContent=error.message;return;}const {data:names}=await api.from('crawlers').select('id,name');const map=Object.fromEntries((names||[]).map(x=>[x.id,x.name]));for(const m of data){const p=document.createElement('p');p.textContent=(map[m.sender]||m.sender)+' → '+(map[m.recipient]||m.recipient)+': '+m.body;out.append(p);}if(!data.length)out.textContent='No monitored messages.';};
+}
+let whisperUid=null,whisperBusy=false;
+async function whisperSync(){
+ if(whisperBusy)return;whisperBusy=true;
+ try{
+ const uid=user?.id;let panel=document.getElementById('whisperPlayer');
+ if(uid!==whisperUid){panel?.remove();panel=null;whisperUid=uid;}
+ if(!uid)return;
+ if(!panel){panel=document.createElement('section');panel.id='whisperPlayer';panel.innerHTML='<h2>CRAWLER COMMS</h2><p data-policy></p><button data-ack>Acknowledge privacy policy</button><label>Recipient<select></select></label><div data-history style="max-height:420px;overflow:auto"></div><form><textarea maxlength="2000" required placeholder="Transmit message…"></textarea><button>Send message</button></form><p role="status"></p>';document.getElementById('workspace').append(panel);
+ const sel=panel.querySelector('select'),status=panel.querySelector('[role=status]');
+ sel.onchange=()=>whisperSync();
+ panel.querySelector('[data-ack]').onclick=async()=>{const {error}=await whisperRpc('ack',{p_revision:Number(panel.dataset.revision)});status.textContent=error?error.message:'Policy acknowledged.';whisperSync();};
+ panel.querySelector('form').onsubmit=async e=>{e.preventDefault();const input=panel.querySelector('textarea'),btn=panel.querySelector('form button');btn.disabled=true;const {error}=await whisperRpc('send',{p_target:sel.value,p_body:input.value});status.textContent=error?error.message:'Message sent.';if(!error)input.value='';btn.disabled=false;whisperSync();};
+ }
+ const [policy,ack,own,dir]=await Promise.all([api.from('whisper_policy').select('*').single(),api.from('whisper_ack').select('revision').eq('user_id',uid).maybeSingle(),api.from('crawlers').select('id').eq('owner_id',uid).maybeSingle(),whisperRpc('directory')]);
+ if(user?.id!==uid)return;
+ if(policy.error||own.error||dir.error){panel.querySelector('[role=status]').textContent=(policy.error||own.error||dir.error).message;return;}
+ const p=policy.data,me=own.data?.id;if(!me)return;
+ panel.dataset.revision=p.revision;panel.querySelector('[data-policy]').textContent=({private:'PRIVATE — only participants can read these messages in the app. Infrastructure administrators may access stored data.',monitored:'MONITORED — Keepers can review messages sent in this mode.',disabled:'BLACKOUT — sending disabled.'})[p.mode];
+ const accepted=ack.data?.revision===p.revision;panel.querySelector('[data-ack]').hidden=accepted;const sel=panel.querySelector('select'),old=sel.value;const fingerprint=JSON.stringify(dir.data);if(sel.dataset.fingerprint!==fingerprint){sel.replaceChildren(new Option('Choose crawler',''));for(const x of dir.data)sel.add(new Option(x.name,x.id));sel.value=old;sel.dataset.fingerprint=fingerprint;}
+ panel.querySelector('form button').disabled=!accepted||p.mode==='disabled'||!sel.value;
+ const unread=await api.from('whisper_messages').select('id',{count:'exact',head:true}).eq('recipient',me).is('read_at',null);panel.dataset.count=unread.count||0;
+ const nav=[...document.querySelectorAll('#nav button')].find(b=>b.textContent.includes('Comms'));if(nav)nav.textContent='Comms'+(unread.count?' ('+unread.count+')':'');
+ const target=sel.value,history=panel.querySelector('[data-history]');if(!target){history.textContent='Choose a crawler to start a conversation.';return;}
+ const {data,error}=await api.from('whisper_messages').select('*').or('and(sender.eq.'+me+',recipient.eq.'+target+'),and(sender.eq.'+target+',recipient.eq.'+me+')').order('sent_at',{ascending:false}).limit(100);
+ if(user?.id!==uid||sel.value!==target)return;if(error){history.textContent=error.message;return;}
+ const key=JSON.stringify(data);if(history.dataset.key!==key){history.replaceChildren();for(const m of data.slice().reverse()){const line=document.createElement('p');line.style.cssText='padding:10px;border:1px solid #35505e;border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap';line.textContent=(m.sender===me?'You':sel.selectedOptions[0].text)+' · '+new Date(m.sent_at).toLocaleString()+(m.monitored?' · Monitored':'')+'\n'+m.body;history.append(line);}history.dataset.key=key;history.scrollTop=history.scrollHeight;}
+ if(document.body.dataset.playerTab==='Comms'&&data.some(m=>m.recipient===me&&!m.read_at))await whisperRpc('read',{p_target:target});
+ }finally{whisperBusy=false;}
+}
+setInterval(()=>whisperSync().catch(console.error),4000);
